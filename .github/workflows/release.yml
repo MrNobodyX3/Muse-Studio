@@ -33,6 +33,8 @@ jobs:
         run: npm run test
 
       - name: Build Windows installer and portable app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run dist:win
 
       - name: Publish GitHub Release
@@ -43,3 +45,4 @@ jobs:
           files: |
             dist/*.exe
             dist/*.blockmap
+            dist/latest.yml

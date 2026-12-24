@@ -2,6 +2,7 @@
   "name": "muse-studio",
   "version": "1.0.0",
   "private": true,
+  "author": "MrNobodyX3",
   "description": "Local-first desktop studio for the Meta Model API (dev.meta.ai)",
   "repository": {
     "type": "git",
@@ -13,7 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "build": "electron-vite build",
-    "dist:win": "electron-vite build && electron-builder --win"
+    "dist:win": "electron-vite build && electron-builder --win --publish never"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
