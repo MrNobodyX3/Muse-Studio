@@ -14,6 +14,7 @@ import {
 import type { StudioMode } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 import { ProjectSwitcher } from '../projects/ProjectSwitcher'
+import { UpdateButton } from '../updates/UpdateButton'
 import { UsagePill } from '../usage/UsagePill'
 
 interface StudioTab {
@@ -116,9 +117,10 @@ export function TopBar() {
         })}
       </nav>
 
-      {/* Right: Usage Pill + API Key Status + Theme Toggle + Inspector Toggle */}
+      {/* Right: Usage Pill + Update Button + API Key Status + Theme Toggle + Inspector Toggle */}
       <div className="flex items-center gap-2 shrink-0">
         <UsagePill />
+        <UpdateButton />
 
         <button
           type="button"

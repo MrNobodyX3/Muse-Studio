@@ -1,8 +1,12 @@
 {
   "name": "muse-studio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Local-first desktop studio for the Meta Model API (dev.meta.ai)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MrNobodyX3/Muse-Studio.git"
+  },
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -53,6 +57,13 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "MrNobodyX3",
+        "repo": "Muse-Studio"
+      }
+    ]
   }
 }

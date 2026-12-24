@@ -19,6 +19,7 @@ import type {
   RunRequest,
   RunStreamEvent,
   UpdateUsageBudgetRequest,
+  UpdateStatus,
   UsageLedgerEntry,
   UsageSummary,
   WorkspaceProjectsState
@@ -81,7 +82,12 @@ export const IPC_CHANNELS = {
 
   // Settings
   SETTINGS_GET: 'settings:get',
-  SETTINGS_UPDATE: 'settings:update'
+  SETTINGS_UPDATE: 'settings:update',
+
+  // Updates
+  UPDATES_GET_STATUS: 'updates:getStatus',
+  UPDATES_CHECK: 'updates:check',
+  UPDATES_DOWNLOAD_AND_INSTALL: 'updates:downloadAndInstall'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
@@ -93,7 +99,8 @@ export const IPC_EVENTS = {
   PROJECTS_CHANGED: 'projects:changed',
   ASSETS_UPDATED: 'assets:updated',
   RUNS_STREAM_EVENT: 'runs:streamEvent',
-  USAGE_UPDATED: 'usage:updated'
+  USAGE_UPDATED: 'usage:updated',
+  UPDATES_STATUS: 'updates:status'
 } as const
 
 export type IpcEventChannel = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS]
@@ -178,5 +185,11 @@ export interface MuseApi {
   settings: {
     get(): Promise<IpcResult<AppSettings>>
     update(patch: AppSettingsPatch): Promise<IpcResult<AppSettings>>
+  }
+  updates: {
+    getStatus(): Promise<IpcResult<UpdateStatus>>
+    check(): Promise<IpcResult<UpdateStatus>>
+    downloadAndInstall(): Promise<IpcResult<UpdateStatus>>
+    onStatus(listener: (status: UpdateStatus) => void): UnsubscribeFn
   }
 }

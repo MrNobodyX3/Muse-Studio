@@ -10,6 +10,7 @@ import { RunOrchestrator } from './runs/runOrchestrator'
 import { SecretVault } from './security/secretVault'
 import { SettingsStore } from './storage/settingsStore'
 import { UsageLedger } from './storage/usageLedger'
+import { UpdateManager } from './updates/updateManager'
 import { AssetManager } from './workspace/assetManager'
 import { ProjectManager } from './workspace/projectManager'
 
@@ -20,6 +21,7 @@ registerAssetSchemePrivileges()
 let mainWindow: BrowserWindow | null = null
 let disposeIpc: (() => void) | null = null
 let orchestratorRef: RunOrchestrator | null = null
+let updateManagerRef: UpdateManager | null = null
 
 function getRendererDevUrl(): string | undefined {
   return process.env.ELECTRON_RENDERER_URL || undefined
@@ -175,6 +177,9 @@ async function bootstrap(): Promise<void> {
   })
   orchestratorRef = runOrchestrator
 
+  const updateManager = new UpdateManager()
+  updateManagerRef = updateManager
+
   registerAssetProtocolHandler(assetManager)
   await projectManager.init()
 
@@ -185,10 +190,14 @@ async function bootstrap(): Promise<void> {
     projectManager,
     assetManager,
     usageLedger,
-    runOrchestrator
+    runOrchestrator,
+    updateManager
   })
 
   mainWindow = createMainWindow()
+  mainWindow.webContents.once('did-finish-load', () => {
+    updateManager.startAutoCheck()
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -219,6 +228,8 @@ if (!gotSingleInstanceLock) {
 
 app.on('before-quit', () => {
   orchestratorRef?.cancelAll()
+  updateManagerRef?.dispose()
+  updateManagerRef = null
   disposeIpc?.()
   disposeIpc = null
 })

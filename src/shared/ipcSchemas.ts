@@ -566,3 +566,37 @@ export const AppSettingsPatchSchema = z.object({
   sidebarCollapsed: z.boolean().optional(),
   inspectorCollapsed: z.boolean().optional()
 })
+
+// ---------------------------------------------------------------------------
+// App Updates Schemas
+// ---------------------------------------------------------------------------
+
+export const UpdateStateSchema = z.enum([
+  'idle',
+  'checking',
+  'available',
+  'downloading',
+  'installing',
+  'up_to_date',
+  'error'
+])
+
+export const UpdateModeSchema = z.enum(['installer', 'git', 'external'])
+
+export const UpdateStatusSchema = z.object({
+  state: UpdateStateSchema,
+  currentVersion: z.string(),
+  latestVersion: z.string().nullable(),
+  releaseName: z.string().nullable(),
+  releaseNotes: z.string().nullable(),
+  releaseUrl: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  downloadUrl: z.string().nullable(),
+  assetName: z.string().nullable(),
+  assetSize: z.number().int().nonnegative().nullable(),
+  progressPercent: z.number().min(0).max(100).nullable(),
+  statusMessage: z.string().nullable(),
+  error: z.string().nullable(),
+  updateMode: UpdateModeSchema,
+  checkedAt: z.string().nullable()
+})

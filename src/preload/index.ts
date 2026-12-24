@@ -93,6 +93,12 @@ const api: MuseApi = {
   settings: {
     get: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
     update: (patch) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch)
+  },
+  updates: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_GET_STATUS),
+    check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_CHECK),
+    downloadAndInstall: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_DOWNLOAD_AND_INSTALL),
+    onStatus: (listener) => subscribe(IPC_EVENTS.UPDATES_STATUS, listener)
   }
 }
 

@@ -20,6 +20,7 @@ import type {
   SegmentParams,
   StudioMode,
   ThemeMode,
+  UpdateStatus,
   UsageLedgerEntry,
   UsageSummary,
   UsageTotals,
@@ -116,6 +117,9 @@ export interface AppStoreState {
   usageScopeFilter: 'project' | 'global'
   isLoadingUsage: boolean
 
+  // App Updates (GitHub Releases)
+  updateStatus: UpdateStatus | null
+
   // Actions: Lifecycle & Events
   initialize: () => Promise<void>
   subscribeEvents: () => () => void
@@ -206,6 +210,10 @@ export interface AppStoreState {
     currentMonthlyCostUsd?: number
     monthlyLimitUsd?: number | null
   }) => Promise<{ ok: boolean; message?: string }>
+
+  // Actions: App Updates
+  checkForUpdates: () => Promise<UpdateStatus | null>
+  installUpdate: () => Promise<void>
 }
 
 function getCurrentLocalMonthKey(): string {
@@ -260,6 +268,8 @@ function applyThemeToDocument(theme: ThemeMode): void {
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
+
+let unsubscribeUpdates: (() => void) | null = null
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
@@ -351,6 +361,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   usageScopeFilter: 'global',
   isLoadingUsage: false,
 
+  updateStatus: null,
+
   pushToast: (kind, message) => {
     const id = makeId('toast')
     const toast: StudioToast = {
@@ -384,13 +396,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return
       }
 
-      const [settingsRes, keyRes, recentRes, workspaceRes, modelsRes] = await Promise.all([
+      const [settingsRes, keyRes, recentRes, workspaceRes, modelsRes, updateRes] = await Promise.all([
         window.muse.settings.get(),
         window.muse.auth.getKeyStatus(),
         window.muse.projects.listRecent(),
         window.muse.projects.getWorkspace(),
-        window.muse.models.list()
+        window.muse.models.list(),
+        window.muse.updates.getStatus()
       ])
+
+      unsubscribeUpdates?.()
+      unsubscribeUpdates = window.muse.updates.onStatus((status) => {
+        set({ updateStatus: status })
+      })
 
       let nextTheme: ThemeMode = 'dark'
       let sidebarCollapsed = false
@@ -427,6 +445,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         workspaceExists: workspaceState?.workspaceExists ?? false,
         workspaceProjects: workspaceState?.projects ?? [],
         models: modelsRes.ok && modelsRes.data.length > 0 ? modelsRes.data : BUILTIN_MODEL_CATALOG,
+        updateStatus: updateRes.ok ? updateRes.data : prev.updateStatus,
         selectedModelByStudio: {
           ...prev.selectedModelByStudio,
           reasoning: defaultModelId
@@ -1447,5 +1466,37 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
     get().pushToast('error', res.error.message)
     return { ok: false, message: res.error.message }
+  },
+
+  checkForUpdates: async () => {
+    if (!window.muse) return null
+    try {
+      const res = await window.muse.updates.check()
+      if (res.ok) {
+        set({ updateStatus: res.data })
+        return res.data
+      }
+      get().pushToast('error', res.error.message)
+      return null
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to check for updates.'
+      get().pushToast('error', message)
+      return null
+    }
+  },
+
+  installUpdate: async () => {
+    if (!window.muse) return
+    try {
+      const res = await window.muse.updates.downloadAndInstall()
+      if (res.ok) {
+        set({ updateStatus: res.data })
+        return
+      }
+      get().pushToast('error', res.error.message)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to install update.'
+      get().pushToast('error', message)
+    }
   }
 }))

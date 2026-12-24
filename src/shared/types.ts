@@ -555,3 +555,36 @@ export interface AppSettingsPatch {
   sidebarCollapsed?: boolean
   inspectorCollapsed?: boolean
 }
+
+// ---------------------------------------------------------------------------
+// App Updates (GitHub Releases)
+// ---------------------------------------------------------------------------
+
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'installing'
+  | 'up_to_date'
+  | 'error'
+
+export type UpdateMode = 'installer' | 'git' | 'external'
+
+export interface UpdateStatus {
+  state: UpdateState
+  currentVersion: string
+  latestVersion: string | null
+  releaseName: string | null
+  releaseNotes: string | null
+  releaseUrl: string | null
+  publishedAt: string | null
+  downloadUrl: string | null
+  assetName: string | null
+  assetSize: number | null
+  progressPercent: number | null
+  statusMessage: string | null
+  error: string | null
+  updateMode: UpdateMode
+  checkedAt: string | null
+}

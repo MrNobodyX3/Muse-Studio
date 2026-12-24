@@ -34,6 +34,7 @@ import { redactError, redactSecrets } from '../security/redact'
 import { SecretVaultError, type SecretVault } from '../security/secretVault'
 import type { SettingsStore } from '../storage/settingsStore'
 import { BudgetLimitExceededError, type UsageLedger } from '../storage/usageLedger'
+import type { UpdateManager } from '../updates/updateManager'
 import { AssetManagerError, type AssetManager } from '../workspace/assetManager'
 import { PathGuardError } from '../workspace/pathGuard'
 import { ProjectManagerError, type ProjectManager } from '../workspace/projectManager'
@@ -46,6 +47,7 @@ export interface RegisterIpcDeps {
   assetManager: AssetManager
   usageLedger: UsageLedger
   runOrchestrator: RunOrchestrator
+  updateManager: UpdateManager
 }
 
 function getAllowedDevOrigin(): string | null {
@@ -200,7 +202,8 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
     projectManager,
     assetManager,
     usageLedger,
-    runOrchestrator
+    runOrchestrator,
+    updateManager
   } = deps
 
   let cachedModels: ModelInfo[] = [...BUILTIN_MODEL_CATALOG]
@@ -434,6 +437,15 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
   })
 
   // -------------------------------------------------------------------------
+  // Updates
+  // -------------------------------------------------------------------------
+  handle(IPC_CHANNELS.UPDATES_GET_STATUS, () => updateManager.getStatus())
+
+  handle(IPC_CHANNELS.UPDATES_CHECK, () => updateManager.checkForUpdates())
+
+  handle(IPC_CHANNELS.UPDATES_DOWNLOAD_AND_INSTALL, () => updateManager.downloadAndInstall())
+
+  // -------------------------------------------------------------------------
   // Push-event forwarding (main -> renderer)
   // -------------------------------------------------------------------------
   const unsubProjects = projectManager.onChanged((event) => {
@@ -452,11 +464,16 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
     sendToRenderer(getWindow, IPC_EVENTS.USAGE_UPDATED, summary)
   })
 
+  const unsubUpdates = updateManager.onStatus((status) => {
+    sendToRenderer(getWindow, IPC_EVENTS.UPDATES_STATUS, status)
+  })
+
   return () => {
     unsubProjects()
     unsubAssets()
     unsubRuns()
     unsubUsage()
+    unsubUpdates()
     for (const channel of registeredChannels) {
       ipcMain.removeHandler(channel)
     }
