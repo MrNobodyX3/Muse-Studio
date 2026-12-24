@@ -1,4 +1,10 @@
-import type { DefaultSubfolder, ModelInfo, ReasoningEffort, StudioMode } from './types'
+import type {
+  DefaultSubfolder,
+  ModelInfo,
+  ReasoningEffort,
+  RunRequest,
+  StudioMode
+} from './types'
 
 export const META_API_BASE_URL = 'https://api.meta.ai/v1'
 export const META_WS_BASE_URL = 'wss://api.meta.ai/v1'
@@ -54,6 +60,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ALL_REASONING_EFFORTS,
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ALL_REASONING_EFFORTS,
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 131_072,
+        defaultMaxTokens: 8192,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'tokens',
       inputPer1MTokens: 4.0,
@@ -79,6 +100,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ALL_REASONING_EFFORTS,
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ALL_REASONING_EFFORTS,
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 131_072,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'tokens',
       inputPer1MTokens: 1.25,
@@ -104,6 +140,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ALL_REASONING_EFFORTS,
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ALL_REASONING_EFFORTS,
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 131_072,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'tokens',
       inputPer1MTokens: 1.25,
@@ -128,6 +179,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 131_072,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'tokens',
       inputPer1MTokens: 1.25,
@@ -153,6 +219,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ALL_REASONING_EFFORTS,
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ALL_REASONING_EFFORTS,
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 131_072,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'tokens',
       inputPer1MTokens: 0.07,
@@ -179,6 +260,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 524_288,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'tokens',
       inputPer1MTokens: 0.1,
@@ -205,6 +301,17 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['image'],
     endpoints: ['/v1/images/generations', '/v1/images/edits'],
     supportsStreaming: false,
+    parameterCapabilities: {
+      image: {
+        modes: ['generate', 'edit'],
+        sizes: ['1024x1024', '1024x1536', '1536x1024', '1280x720', '720x1280'],
+        aspectRatios: ['1:1', '16:9', '9:16', '3:2', '2:3'],
+        qualities: ['auto', 'standard', 'high'],
+        minCount: 1,
+        maxCount: 4,
+        maxReferenceImages: 10
+      }
+    },
     pricing: {
       unitType: 'image',
       perImage: 0.01,
@@ -224,6 +331,17 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['image'],
     endpoints: ['/v1/images/generations', '/v1/images/edits'],
     supportsStreaming: false,
+    parameterCapabilities: {
+      image: {
+        modes: ['generate', 'edit'],
+        sizes: ['1024x1024', '1024x1536', '1536x1024'],
+        aspectRatios: ['1:1', '3:2', '2:3'],
+        qualities: ['auto', 'standard'],
+        minCount: 1,
+        maxCount: 4,
+        maxReferenceImages: 4
+      }
+    },
     pricing: {
       unitType: 'image',
       perImage: 0.01,
@@ -244,6 +362,16 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['video', 'audio'],
     endpoints: ['/v1/videos', '/v1/videos/{id}', '/v1/videos/{id}/content'],
     supportsStreaming: false,
+    parameterCapabilities: {
+      video: {
+        minDurationSeconds: 4,
+        maxDurationSeconds: 30,
+        defaultDurationSeconds: 5,
+        aspectRatios: ['16:9', '9:16', '1:1'],
+        resolutions: ['720p', '480p'],
+        supportsInputAssets: true
+      }
+    },
     pricing: {
       unitType: 'video_second',
       perVideoSecond: 0.08,
@@ -268,6 +396,15 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['text', 'json'],
     endpoints: ['/v1/asr/transcribe', 'wss://api.meta.ai/v1/asr/realtime'],
     supportsStreaming: true,
+    parameterCapabilities: {
+      voice: {
+        modes: ['batch_transcribe', 'realtime_asr'],
+        supportsLanguage: true,
+        supportsDiarize: true,
+        supportsDelegatedModel: false,
+        sampleRates: [16000, 24000, 48000]
+      }
+    },
     pricing: {
       unitType: 'audio_minute',
       perAudioMinute: 0.003,
@@ -288,6 +425,15 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['audio', 'text'],
     endpoints: ['wss://api.meta.ai/v1/voice/realtime'],
     supportsStreaming: true,
+    parameterCapabilities: {
+      voice: {
+        modes: ['realtime_voice'],
+        supportsLanguage: true,
+        supportsDiarize: false,
+        supportsDelegatedModel: true,
+        sampleRates: [16000, 24000, 48000]
+      }
+    },
     pricing: {
       unitType: 'audio_minute',
       perAudioMinute: 0.02,
@@ -312,6 +458,15 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['mask', 'json'],
     endpoints: ['/v1/responses'],
     supportsStreaming: false,
+    parameterCapabilities: {
+      segment: {
+        supportsTextPrompts: true,
+        supportsPoints: true,
+        supportsBoxes: true,
+        supportsFrameCount: true,
+        maxFrameCount: 10_000
+      }
+    },
     pricing: {
       unitType: 'sam_image',
       per1KSamImages: 2.5,
@@ -340,6 +495,21 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     supportsReasoningEffort: true,
     supportedReasoningEfforts: ALL_REASONING_EFFORTS,
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        reasoningEfforts: ALL_REASONING_EFFORTS,
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 131_072,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'free',
       notes: 'Open-weight / self-hosted (not billed via Meta Model API).'
@@ -363,6 +533,20 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     outputModalities: ['text'],
     endpoints: [],
     supportsStreaming: true,
+    parameterCapabilities: {
+      reasoning: {
+        endpoints: ['chat_completions', 'responses'],
+        supportsTemperature: true,
+        minTemperature: 0,
+        maxTemperature: 2,
+        defaultTemperature: 0.7,
+        supportsMaxTokens: true,
+        minMaxTokens: 64,
+        maxMaxTokens: 65_536,
+        defaultMaxTokens: 4096,
+        supportsSystemPrompt: true
+      }
+    },
     pricing: {
       unitType: 'free',
       notes: 'Open-weight / self-hosted under Apache 2.0.'
@@ -389,4 +573,115 @@ export function getBuiltinModel(modelId: string): ModelInfo | undefined {
 
 export function getBuiltinModelsByStudio(mode: StudioMode): ModelInfo[] {
   return BUILTIN_MODEL_CATALOG.filter((m) => m.studioMode === mode && m.availableInApi)
+}
+
+function clampNumber(value: number, min?: number, max?: number): number {
+  let result = value
+  if (min !== undefined && result < min) result = min
+  if (max !== undefined && result > max) result = max
+  return result
+}
+
+function pickSupported<T>(value: T | undefined, supported: T[] | undefined): T | undefined {
+  if (!supported || supported.length === 0) return value
+  if (value !== undefined && supported.includes(value)) return value
+  return supported[0]
+}
+
+/**
+ * Clamps and normalizes RunRequest modality parameters against the chosen model's
+ * declared parameterCapabilities.
+ */
+export function clampRunRequestParamsForModel(
+  request: RunRequest,
+  model?: ModelInfo
+): RunRequest {
+  const caps = model?.parameterCapabilities
+  if (!caps) return request
+
+  const next: RunRequest = { ...request }
+
+  if (caps.reasoning && request.reasoning) {
+    const rCaps = caps.reasoning
+    const r = { ...request.reasoning }
+    if (r.endpoint && rCaps.endpoints.length > 0 && !rCaps.endpoints.includes(r.endpoint)) {
+      r.endpoint = rCaps.endpoints[0]
+    }
+    if (r.reasoningEffort) {
+      r.reasoningEffort = rCaps.reasoningEfforts?.length
+        ? pickSupported(r.reasoningEffort, rCaps.reasoningEfforts)
+        : undefined
+    }
+    if (r.temperature !== undefined) {
+      r.temperature = rCaps.supportsTemperature
+        ? clampNumber(r.temperature, rCaps.minTemperature, rCaps.maxTemperature)
+        : undefined
+    }
+    if (r.maxTokens !== undefined) {
+      r.maxTokens = rCaps.supportsMaxTokens
+        ? clampNumber(r.maxTokens, rCaps.minMaxTokens, rCaps.maxMaxTokens)
+        : undefined
+    }
+    if (!rCaps.supportsSystemPrompt) {
+      r.systemPrompt = undefined
+    }
+    next.reasoning = r
+  }
+
+  if (caps.image && request.image) {
+    const iCaps = caps.image
+    const img = { ...request.image }
+    if (img.mode) img.mode = pickSupported(img.mode, iCaps.modes)
+    if (img.size) img.size = pickSupported(img.size, iCaps.sizes)
+    if (img.aspectRatio) img.aspectRatio = pickSupported(img.aspectRatio, iCaps.aspectRatios)
+    if (img.quality) img.quality = pickSupported(img.quality, iCaps.qualities)
+    if (img.count !== undefined) {
+      img.count = clampNumber(img.count, iCaps.minCount, iCaps.maxCount)
+    }
+    next.image = img
+  }
+
+  if (caps.video && request.video) {
+    const vCaps = caps.video
+    const vid = { ...request.video }
+    if (vid.durationSeconds !== undefined) {
+      vid.durationSeconds = clampNumber(
+        vid.durationSeconds,
+        vCaps.minDurationSeconds,
+        vCaps.maxDurationSeconds
+      )
+    }
+    if (vid.aspectRatio) vid.aspectRatio = pickSupported(vid.aspectRatio, vCaps.aspectRatios)
+    if (vid.resolution) vid.resolution = pickSupported(vid.resolution, vCaps.resolutions)
+    next.video = vid
+  }
+
+  if (caps.voice && request.voice) {
+    const voCaps = caps.voice
+    const vo = { ...request.voice }
+    if (vo.mode) vo.mode = pickSupported(vo.mode, voCaps.modes)
+    if (!voCaps.supportsLanguage) vo.language = undefined
+    if (!voCaps.supportsDiarize) vo.diarize = undefined
+    if (!voCaps.supportsDelegatedModel) vo.delegatedModelId = undefined
+    if (vo.sampleRate !== undefined && voCaps.sampleRates?.length) {
+      vo.sampleRate = pickSupported(vo.sampleRate, voCaps.sampleRates)
+    }
+    next.voice = vo
+  }
+
+  if (caps.segment && request.segment) {
+    const sCaps = caps.segment
+    const seg = { ...request.segment }
+    if (!sCaps.supportsTextPrompts) seg.textPrompts = undefined
+    if (!sCaps.supportsPoints) seg.points = undefined
+    if (!sCaps.supportsBoxes) seg.boxes = undefined
+    if (!sCaps.supportsFrameCount) {
+      seg.frameCount = undefined
+    } else if (seg.frameCount !== undefined) {
+      seg.frameCount = clampNumber(seg.frameCount, 1, sCaps.maxFrameCount)
+    }
+    next.segment = seg
+  }
+
+  return next
 }

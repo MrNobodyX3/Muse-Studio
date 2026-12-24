@@ -223,6 +223,63 @@ export interface ModelPricing {
   notes?: string
 }
 
+export interface ReasoningParameterCapabilities {
+  endpoints: ReasoningEndpoint[]
+  reasoningEfforts?: ReasoningEffort[]
+  supportsTemperature: boolean
+  minTemperature?: number
+  maxTemperature?: number
+  defaultTemperature?: number
+  supportsMaxTokens: boolean
+  minMaxTokens?: number
+  maxMaxTokens?: number
+  defaultMaxTokens?: number
+  supportsSystemPrompt: boolean
+}
+
+export interface ImageParameterCapabilities {
+  modes: ImageMode[]
+  sizes: string[]
+  aspectRatios: string[]
+  qualities: string[]
+  minCount: number
+  maxCount: number
+  maxReferenceImages?: number
+}
+
+export interface VideoParameterCapabilities {
+  minDurationSeconds: number
+  maxDurationSeconds: number
+  defaultDurationSeconds: number
+  aspectRatios: string[]
+  resolutions: string[]
+  supportsInputAssets: boolean
+}
+
+export interface VoiceParameterCapabilities {
+  modes: VoiceMode[]
+  supportsLanguage: boolean
+  supportsDiarize: boolean
+  supportsDelegatedModel: boolean
+  sampleRates?: number[]
+}
+
+export interface SegmentParameterCapabilities {
+  supportsTextPrompts: boolean
+  supportsPoints: boolean
+  supportsBoxes: boolean
+  supportsFrameCount: boolean
+  maxFrameCount?: number
+}
+
+export interface ModelParameterCapabilities {
+  reasoning?: ReasoningParameterCapabilities
+  image?: ImageParameterCapabilities
+  video?: VideoParameterCapabilities
+  voice?: VoiceParameterCapabilities
+  segment?: SegmentParameterCapabilities
+}
+
 export interface ModelInfo {
   id: string
   name: string
@@ -238,6 +295,7 @@ export interface ModelInfo {
   supportsReasoningEffort?: boolean
   supportedReasoningEfforts?: ReasoningEffort[]
   supportsStreaming?: boolean
+  parameterCapabilities?: ModelParameterCapabilities
   pricing: ModelPricing
   source: 'builtin' | 'live' | 'merged'
   availableInApi: boolean
@@ -396,6 +454,12 @@ export interface SegmentParams {
   frameCount?: number
 }
 
+export interface PromptWithReasoningConfig {
+  enabled: boolean
+  modelId: string
+  reasoningEffort?: ReasoningEffort
+}
+
 export interface RunRequest {
   runId?: string
   projectId: string
@@ -404,6 +468,7 @@ export interface RunRequest {
   prompt: string
   inputAssetIds: string[]
   outputSubfolder?: string
+  promptWithReasoning?: PromptWithReasoningConfig
   reasoning?: ReasoningParams
   image?: ImageParams
   video?: VideoParams
@@ -417,6 +482,10 @@ export interface RunRecord {
   studioMode: StudioMode
   modelId: string
   prompt: string
+  refinedPrompt?: string
+  promptReasoningModelId?: string
+  promptReasoningUsage?: UsageMetrics
+  promptReasoningCostUsd?: number
   status: RunStatus
   createdAt: string
   updatedAt: string
@@ -440,6 +509,7 @@ export type RunStreamEventType =
   | 'status'
   | 'text_delta'
   | 'reasoning_delta'
+  | 'prompt_refined'
   | 'retry'
   | 'progress'
   | 'output_asset'
@@ -460,6 +530,10 @@ export interface RunStreamEvent {
   status?: RunStatus
   delta?: string
   reasoningDelta?: string
+  refinedPrompt?: string
+  promptReasoningModelId?: string
+  promptReasoningUsage?: UsageMetrics
+  promptReasoningCostUsd?: number
   progress?: number
   message?: string
   retryAttempt?: number

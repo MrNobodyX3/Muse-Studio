@@ -45,10 +45,10 @@ export function TopBar() {
 
   return (
     <header
-      className="h-12 shrink-0 border-b px-3 flex items-center justify-between gap-2 select-none"
+      className="h-12 shrink-0 border-b px-3 flex items-center justify-between gap-2 select-none transition-colors"
       style={{
         backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-subtle)'
+        borderColor: 'var(--accent-border)'
       }}
     >
       {/* Left: Sidebar Toggle + Brand + Project Switcher */}
@@ -68,10 +68,11 @@ export function TopBar() {
 
         <div className="flex items-center gap-2 shrink-0 pr-1">
           <div
-            className="w-7 h-7 rounded-lg flex items-center justify-center"
+            className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
             style={{
-              background: 'linear-gradient(135deg, #0064E0 0%, #0081FB 60%, #00C6FF 100%)',
-              boxShadow: '0 2px 10px rgba(0, 129, 251, 0.3)'
+              background:
+                'linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-sky) 100%)',
+              boxShadow: '0 2px 10px var(--accent-soft)'
             }}
           >
             <Sparkles className="w-3.5 h-3.5 text-white" />

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { DEFAULT_SUBFOLDER_BY_STUDIO } from '@shared/modelCatalog'
+import {
+  clampRunRequestParamsForModel,
+  DEFAULT_MODEL_BY_STUDIO,
+  DEFAULT_SUBFOLDER_BY_STUDIO,
+  getBuiltinModel
+} from '@shared/modelCatalog'
 import type {
   ApiStatusInfo,
   AssetRef,
@@ -21,6 +26,11 @@ import { type ResolvedInputAsset, runReasoning } from '../api/reasoningApi'
 import { runSegmentation } from '../api/segmentApi'
 import { RealtimeVoiceManager, transcribeBatch } from '../api/voiceApi'
 import { calculateCostUsd } from '../pricing/costCalculator'
+import {
+  buildPromptRefinementSystemPrompt,
+  isNonReasoningTarget,
+  sanitizeRefinedPrompt
+} from './promptRefiner'
 import { redactSecrets } from '../security/redact'
 import { type SecretVault, SecretVaultError } from '../security/secretVault'
 import { BudgetLimitExceededError, type UsageLedger } from '../storage/usageLedger'
@@ -278,10 +288,92 @@ export class RunOrchestrator {
 
     let endpoint = ''
     let usage: UsageMetrics = {}
+    let reasoningCostUsd = 0
 
     try {
       await this.usageLedger.assertWithinMonthlyBudget()
       const inputAssets = await this.resolveInputAssets(request.projectId, request.inputAssetIds)
+
+      const targetModel = this.getModelOverride(request.modelId) ?? getBuiltinModel(request.modelId)
+      const normalizedRequest = clampRunRequestParamsForModel(request, targetModel)
+      const shouldRefinePrompt =
+        Boolean(normalizedRequest.promptWithReasoning?.enabled) &&
+        normalizedRequest.prompt.trim().length > 0 &&
+        normalizedRequest.studioMode !== 'voice' &&
+        isNonReasoningTarget(normalizedRequest.studioMode, targetModel)
+
+      let effectivePrompt = normalizedRequest.prompt
+
+      if (shouldRefinePrompt) {
+        const reasoningModelId =
+          normalizedRequest.promptWithReasoning?.modelId?.trim() || DEFAULT_MODEL_BY_STUDIO.reasoning
+        const systemPrompt = buildPromptRefinementSystemPrompt({
+          studioMode: normalizedRequest.studioMode,
+          targetModelId: normalizedRequest.modelId,
+          targetModel,
+          request: normalizedRequest,
+          inputAssetCount: inputAssets.length,
+          inputAssetNames: inputAssets.map((item) => item.asset.filename)
+        })
+
+        const reasoningResult = await runReasoning(this.httpClient, {
+          modelId: reasoningModelId,
+          prompt: normalizedRequest.prompt,
+          params: {
+            systemPrompt,
+            reasoningEffort: normalizedRequest.promptWithReasoning?.reasoningEffort
+          },
+          assets: inputAssets,
+          signal: controller.signal,
+          onRetry
+        })
+
+        const cleanedPrompt = sanitizeRefinedPrompt(reasoningResult.text)
+        effectivePrompt = cleanedPrompt || normalizedRequest.prompt
+        reasoningCostUsd = calculateCostUsd(
+          reasoningModelId,
+          reasoningResult.usage,
+          this.getModelOverride(reasoningModelId)
+        )
+
+        record.refinedPrompt = effectivePrompt
+        record.promptReasoningModelId = reasoningModelId
+        record.promptReasoningUsage = reasoningResult.usage
+        record.promptReasoningCostUsd = reasoningCostUsd
+        record.updatedAt = new Date().toISOString()
+        this.storeRun(record)
+
+        this.emit({
+          ...emitBase(),
+          type: 'prompt_refined',
+          refinedPrompt: effectivePrompt,
+          promptReasoningModelId: reasoningModelId,
+          promptReasoningUsage: reasoningResult.usage,
+          promptReasoningCostUsd: reasoningCostUsd,
+          message: `Refined prompt with ${reasoningModelId}`
+        })
+
+        const projectRoot = this.projectManager.getProjectRoot(record.projectId)
+        const active = this.projectManager.getActiveProject()
+        const projectName = active?.id === record.projectId ? active.name : undefined
+        await this.usageLedger.recordUsage(
+          {
+            projectId: record.projectId,
+            projectName,
+            runId: record.id,
+            modelId: reasoningModelId,
+            studioMode: 'reasoning',
+            endpoint: reasoningResult.endpoint,
+            status: 'completed',
+            metrics: reasoningResult.usage,
+            costUsd: reasoningCostUsd,
+            inputAssetIds: record.inputAssetIds,
+            outputAssetIds: [],
+            note: `Prompt refinement for ${request.studioMode} (${request.modelId})`
+          },
+          projectRoot
+        )
+      }
 
       if (request.studioMode === 'reasoning') {
         record.status = 'streaming'
@@ -299,7 +391,7 @@ export class RunOrchestrator {
         const result = await runReasoning(this.httpClient, {
           modelId: request.modelId,
           prompt: request.prompt,
-          params: request.reasoning,
+          params: normalizedRequest.reasoning,
           assets: inputAssets,
           signal: controller.signal,
           onRetry,
@@ -346,20 +438,20 @@ export class RunOrchestrator {
         }
       } else if (request.studioMode === 'image') {
         const imageInputs = inputAssets.filter((item) => item.asset.modality === 'image')
-        const useEdit = request.image?.mode === 'edit' || imageInputs.length > 0
+        const useEdit = normalizedRequest.image?.mode === 'edit' || imageInputs.length > 0
         const result = useEdit
           ? await editImages(this.httpClient, {
               modelId: request.modelId,
-              prompt: request.prompt,
-              params: request.image,
+              prompt: effectivePrompt,
+              params: normalizedRequest.image,
               inputImages: imageInputs,
               signal: controller.signal,
               onRetry
             })
           : await generateImages(this.httpClient, {
               modelId: request.modelId,
-              prompt: request.prompt,
-              params: request.image,
+              prompt: effectivePrompt,
+              params: normalizedRequest.image,
               signal: controller.signal,
               onRetry
             })
@@ -380,7 +472,7 @@ export class RunOrchestrator {
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
-              prompt: (img.revisedPrompt ?? request.prompt).slice(0, 300)
+              prompt: (img.revisedPrompt ?? effectivePrompt).slice(0, 300)
             }
           })
           record.outputAssetIds.push(saved.id)
@@ -392,8 +484,8 @@ export class RunOrchestrator {
 
         const result = await generateVideoWithPolling(this.httpClient, {
           modelId: request.modelId,
-          prompt: request.prompt,
-          params: request.video,
+          prompt: effectivePrompt,
+          params: normalizedRequest.video,
           inputAssets,
           signal: controller.signal,
           onRetry,
@@ -433,7 +525,7 @@ export class RunOrchestrator {
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
-            prompt: request.prompt.slice(0, 300),
+            prompt: effectivePrompt.slice(0, 300),
             durationSec: result.durationSeconds
           }
         })
@@ -451,7 +543,7 @@ export class RunOrchestrator {
         const result = await transcribeBatch(this.httpClient, {
           modelId: request.modelId,
           audioAsset: audioInput,
-          params: request.voice,
+          params: normalizedRequest.voice,
           signal: controller.signal,
           onRetry
         })
@@ -508,8 +600,8 @@ export class RunOrchestrator {
 
         const result = await runSegmentation(this.httpClient, {
           modelId: request.modelId,
-          prompt: request.prompt,
-          params: request.segment,
+          prompt: effectivePrompt,
+          params: normalizedRequest.segment,
           sourceAsset: mediaInput,
           signal: controller.signal,
           onRetry
@@ -529,7 +621,7 @@ export class RunOrchestrator {
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
-            prompt: request.prompt.slice(0, 200)
+            prompt: effectivePrompt.slice(0, 200)
           }
         })
         record.outputAssetIds.push(savedJson.id)
@@ -560,18 +652,19 @@ export class RunOrchestrator {
       }
 
       const durationMs = Math.max(0, Date.now() - startedAtMs)
-      const costUsd = calculateCostUsd(
+      const mainCostUsd = calculateCostUsd(
         request.modelId,
         usage,
         this.getModelOverride(request.modelId)
       )
+      const totalCostUsd = mainCostUsd + reasoningCostUsd
 
       record.status = 'completed'
       record.durationMs = durationMs
       record.completedAt = new Date().toISOString()
       record.updatedAt = record.completedAt
       record.usage = usage
-      record.costUsd = costUsd
+      record.costUsd = totalCostUsd
       record.endpoint = endpoint
       record.progress = 100
       this.storeRun(record)
@@ -580,16 +673,16 @@ export class RunOrchestrator {
         ...emitBase(),
         type: 'usage',
         usage,
-        costUsd
+        costUsd: totalCostUsd
       })
-      await this.recordRunLedger(record, endpoint, usage, costUsd)
+      await this.recordRunLedger(record, endpoint, usage, mainCostUsd)
 
       this.emit({
         ...emitBase(),
         type: 'completed',
         status: 'completed',
         usage,
-        costUsd,
+        costUsd: totalCostUsd,
         run: { ...record }
       })
       return record
@@ -604,6 +697,9 @@ export class RunOrchestrator {
       record.updatedAt = record.completedAt
       record.error = isCancelled ? undefined : safeError
       record.endpoint = endpoint || undefined
+      if (reasoningCostUsd > 0) {
+        record.costUsd = reasoningCostUsd
+      }
       this.storeRun(record)
 
       this.emit({

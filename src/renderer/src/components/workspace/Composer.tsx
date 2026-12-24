@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowRight,
   FileAudio,
@@ -11,12 +11,14 @@ import {
   Paperclip,
   Scan,
   ShieldAlert,
+  Sparkles,
   Square,
   X
 } from 'lucide-react'
 import { DEFAULT_SUBFOLDER_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { InfoTooltip } from '../common/InfoTooltip'
 
 const PLACEHOLDER_BY_STUDIO = {
   reasoning: 'Ask Muse, analyze attached references/outputs, or write code... (Ctrl+Enter to run)',
@@ -54,17 +56,24 @@ export function Composer() {
   const activeProject = useAppStore((s) => s.activeProject)
   const activeStudio = useAppStore((s) => s.activeStudio)
   const prompt = useAppStore((s) => s.prompt)
+  const assets = useAppStore((s) => s.assets)
   const attachedInputs = useAppStore((s) => s.attachedInputs)
   const subfolders = useAppStore((s) => s.subfolders)
   const activeSubfolder = useAppStore((s) => s.activeSubfolder)
+  const subfolderManuallyOverridden = useAppStore((s) => s.subfolderManuallyOverridden)
   const selectedModelByStudio = useAppStore((s) => s.selectedModelByStudio)
   const models = useAppStore((s) => s.models)
   const imageParams = useAppStore((s) => s.imageParams)
   const videoParams = useAppStore((s) => s.videoParams)
   const isRunning = useAppStore((s) => s.isRunning)
   const monthly = useAppStore((s) => s.usageSummary.monthly)
+  const promptWithReasoningEnabled = useAppStore((s) => s.promptWithReasoningEnabled)
+  const promptReasoningModelId = useAppStore((s) => s.promptReasoningModelId)
 
   const setPrompt = useAppStore((s) => s.setPrompt)
+  const setPromptWithReasoningEnabled = useAppStore((s) => s.setPromptWithReasoningEnabled)
+  const setPromptReasoningModelId = useAppStore((s) => s.setPromptReasoningModelId)
+  const attachInput = useAppStore((s) => s.attachInput)
   const detachInput = useAppStore((s) => s.detachInput)
   const clearAttachedInputs = useAppStore((s) => s.clearAttachedInputs)
   const setActiveSubfolder = useAppStore((s) => s.setActiveSubfolder)
@@ -77,6 +86,14 @@ export function Composer() {
 
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
+  const [editingFolder, setEditingFolder] = useState(false)
+  const [mentionState, setMentionState] = useState<{
+    start: number
+    end: number
+    query: string
+  } | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const activeModelId = selectedModelByStudio[activeStudio]
   const activeModel = useMemo(
@@ -84,35 +101,125 @@ export function Composer() {
     [models, activeModelId]
   )
 
-  const costEstimate = useMemo(() => {
+  const showPromptWithReasoning =
+    activeStudio !== 'reasoning' &&
+    activeStudio !== 'voice' &&
+    activeModel?.capability !== 'reasoning' &&
+    activeModel?.studioMode !== 'voice'
+
+  const reasoningModels = useMemo(
+    () => models.filter((m) => m.capability === 'reasoning' && m.availableInApi !== false),
+    [models]
+  )
+
+  const effectiveReasoningModelId = useMemo(() => {
+    if (reasoningModels.some((m) => m.id === promptReasoningModelId)) {
+      return promptReasoningModelId
+    }
+    return reasoningModels[0]?.id ?? promptReasoningModelId
+  }, [reasoningModels, promptReasoningModelId])
+
+  const costEstimate = useMemo((): { label: string; tooltip: string } | null => {
     const p = activeModel?.pricing
     if (!p) return null
+
+    let reasoningCostUsd = 0
+    let reasoningLabel = ''
+    let estInputTokens = 0
+    const estOutputTokens = 400
+    if (showPromptWithReasoning && promptWithReasoningEnabled && prompt.trim().length > 0) {
+      const rModel =
+        models.find((m) => m.id === effectiveReasoningModelId) ??
+        getBuiltinModel(effectiveReasoningModelId)
+      const rp = rModel?.pricing
+      if (rp && rp.unitType === 'tokens') {
+        estInputTokens = Math.ceil(prompt.length / 4) + 350
+        reasoningCostUsd =
+          (estInputTokens * (rp.inputPer1MTokens ?? 0) +
+            estOutputTokens * (rp.outputPer1MTokens ?? 0)) /
+          1_000_000
+        reasoningLabel = rModel?.name ?? effectiveReasoningModelId
+      }
+    }
+
+    const baseFlatTooltip =
+      "Flat-rate estimate — resolution, size, and quality do not change the unit price on Meta's API."
+    const withReasoningTooltip = (targetCostStr: string) =>
+      `Estimated breakdown: ${activeModel?.name ?? activeModelId} (${targetCostStr}) + ${reasoningLabel} prompt refinement (~$${reasoningCostUsd.toFixed(4)} for ~${estInputTokens} in / ~${estOutputTokens} out est. tokens). Target unit price is flat-rate; token usage is an estimate.`
+
     if (p.unitType === 'image' && p.perImage) {
       const count = imageParams.count ?? 1
-      return `~$${(count * p.perImage).toFixed(3)}`
+      const targetCost = count * p.perImage
+      const total = targetCost + reasoningCostUsd
+      return {
+        label: `~$${total.toFixed(reasoningCostUsd > 0 ? 4 : 3)}`,
+        tooltip:
+          reasoningCostUsd > 0
+            ? withReasoningTooltip(`~$${targetCost.toFixed(3)}`)
+            : baseFlatTooltip
+      }
     }
     if (p.unitType === 'video_second' && p.perVideoSecond) {
       const secs = videoParams.durationSeconds ?? 5
-      return `~$${(secs * p.perVideoSecond).toFixed(2)}`
+      const targetCost = secs * p.perVideoSecond
+      const total = targetCost + reasoningCostUsd
+      return {
+        label: `~$${total.toFixed(reasoningCostUsd > 0 ? 3 : 2)}`,
+        tooltip:
+          reasoningCostUsd > 0
+            ? withReasoningTooltip(`~$${targetCost.toFixed(2)}`)
+            : baseFlatTooltip
+      }
     }
     if (p.unitType === 'sam_image' && p.per1KSamImages) {
-      return `~$${(p.per1KSamImages / 1000).toFixed(4)}/img`
+      const targetCost = p.per1KSamImages / 1000
+      if (reasoningCostUsd > 0) {
+        return {
+          label: `~$${(targetCost + reasoningCostUsd).toFixed(4)}`,
+          tooltip: withReasoningTooltip(`~$${targetCost.toFixed(4)}/img`)
+        }
+      }
+      return {
+        label: `~$${targetCost.toFixed(4)}/img`,
+        tooltip: baseFlatTooltip
+      }
     }
     if (p.unitType === 'audio_minute' && p.perAudioMinute) {
-      return `$${p.perAudioMinute.toFixed(3)}/min`
+      return {
+        label: `$${p.perAudioMinute.toFixed(3)}/min`,
+        tooltip: baseFlatTooltip
+      }
     }
     if (p.unitType === 'tokens' && p.inputPer1MTokens !== undefined) {
-      return `$${p.inputPer1MTokens}/$${p.outputPer1MTokens ?? 0} per 1M`
+      return {
+        label: `$${p.inputPer1MTokens}/$${p.outputPer1MTokens ?? 0} per 1M`,
+        tooltip: baseFlatTooltip
+      }
     }
     return null
-  }, [activeModel, imageParams.count, videoParams.durationSeconds])
+  }, [
+    activeModel,
+    activeModelId,
+    imageParams.count,
+    videoParams.durationSeconds,
+    showPromptWithReasoning,
+    promptWithReasoningEnabled,
+    prompt,
+    models,
+    effectiveReasoningModelId
+  ])
 
   const folderOptions = useMemo(() => {
+    const resolvedStudio = activeModel?.studioMode ?? activeStudio
     const set = new Set<string>(subfolders)
-    set.add(DEFAULT_SUBFOLDER_BY_STUDIO[activeStudio])
+    set.add(DEFAULT_SUBFOLDER_BY_STUDIO[resolvedStudio])
     if (activeSubfolder) set.add(activeSubfolder)
     return Array.from(set).sort()
-  }, [subfolders, activeStudio, activeSubfolder])
+  }, [subfolders, activeStudio, activeModel, activeSubfolder])
+
+  const defaultModelFolder = DEFAULT_SUBFOLDER_BY_STUDIO[activeModel?.studioMode ?? activeStudio]
+  const displayedFolder = activeSubfolder || defaultModelFolder
+  const isCustomFolder = subfolderManuallyOverridden && displayedFolder !== defaultModelFolder
 
   const isBudgetBlocked = Boolean(monthly.limitExceeded)
   const canRun =
@@ -121,12 +228,95 @@ export function Composer() {
     !isBudgetBlocked &&
     (prompt.trim().length > 0 || attachedInputs.length > 0)
 
+  const filteredMentionAssets = useMemo(() => {
+    if (!mentionState) return []
+    const q = mentionState.query.trim().toLowerCase()
+    const list = q
+      ? assets.filter(
+          (a) =>
+            a.filename.toLowerCase().includes(q) || a.relativePath.toLowerCase().includes(q)
+        )
+      : assets
+    return list.slice(0, 8)
+  }, [assets, mentionState])
+
+  const detectMention = (value: string, cursor: number | null) => {
+    if (cursor === null || cursor < 0) return null
+    const beforeCursor = value.slice(0, cursor)
+    const match = beforeCursor.match(/(?:^|\s)@([^\s@]*)$/)
+    if (!match) return null
+    const query = match[1] ?? ''
+    const start = cursor - query.length - 1
+    return { start, end: cursor, query }
+  }
+
+  const updateMentionFromInput = (value: string, cursor: number | null) => {
+    const detected = detectMention(value, cursor)
+    setMentionState(detected)
+    setMentionIndex(0)
+  }
+
+  const selectMentionAsset = (asset: AssetRef) => {
+    if (!mentionState) return
+    const insertion = `@${asset.filename} `
+    const nextPrompt =
+      prompt.slice(0, mentionState.start) + insertion + prompt.slice(mentionState.end)
+    const nextCursor = mentionState.start + insertion.length
+
+    setPrompt(nextPrompt)
+    setMentionState(null)
+    setMentionIndex(0)
+
+    if (!attachedInputs.some((a) => a.id === asset.id)) {
+      attachInput(asset)
+    }
+
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (el) {
+        el.focus()
+        el.setSelectionRange(nextCursor, nextCursor)
+      }
+    })
+  }
+
   const handleRun = async () => {
     if (!canRun) return
+    setMentionState(null)
     await executeRun()
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionState && filteredMentionAssets.length > 0 && !(e.ctrlKey || e.metaKey)) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setMentionIndex((i) => (i + 1) % filteredMentionAssets.length)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setMentionIndex(
+          (i) => (i - 1 + filteredMentionAssets.length) % filteredMentionAssets.length
+        )
+        return
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        const picked = filteredMentionAssets[mentionIndex] ?? filteredMentionAssets[0]
+        if (picked) selectMentionAsset(picked)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setMentionState(null)
+        return
+      }
+    } else if (mentionState && e.key === 'Escape') {
+      e.preventDefault()
+      setMentionState(null)
+      return
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
       void handleRun()
@@ -140,6 +330,7 @@ export function Composer() {
     setActiveSubfolder(trimmed)
     setNewFolderName('')
     setCreatingFolder(false)
+    setEditingFolder(false)
   }
 
   return (
@@ -245,17 +436,170 @@ export function Composer() {
         </div>
       )}
 
-      {/* Main Prompt Input Box */}
-      <div
-        className="rounded-xl border transition-colors"
-        style={{
-          backgroundColor: 'var(--bg-input)',
-          borderColor: 'var(--border-strong)'
-        }}
-      >
+      {/* Main Prompt Input Box + @Mention Autocomplete */}
+      <div className="relative">
+        {mentionState && activeProject && (
+          <div
+            onMouseDown={(e) => e.preventDefault()}
+            className="absolute bottom-full left-0 mb-1.5 z-50 w-full max-w-md rounded-xl border overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-lg)'
+            }}
+            role="listbox"
+            aria-label="Project asset mentions"
+          >
+            <div
+              className="px-3 py-1.5 border-b flex items-center justify-between text-xs"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)'
+              }}
+            >
+              <span>Attach &amp; reference project asset</span>
+              <span className="font-mono text-[11px]">↑↓ · Enter/Tab · Esc</span>
+            </div>
+            {filteredMentionAssets.length === 0 ? (
+              <div className="px-3 py-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                No matching project assets{mentionState.query ? ` for "@${mentionState.query}"` : ''}.
+              </div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto py-1">
+                {filteredMentionAssets.map((asset, idx) => {
+                  const active = idx === mentionIndex
+                  const alreadyAttached = attachedInputs.some((a) => a.id === asset.id)
+                  return (
+                    <button
+                      key={asset.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        selectMentionAsset(asset)
+                      }}
+                      onMouseEnter={() => setMentionIndex(idx)}
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                        color: 'var(--text-primary)'
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ChipIcon asset={asset} />
+                        <span className="text-xs font-medium truncate">{asset.filename}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {alreadyAttached && (
+                          <span
+                            className="text-[11px] px-1.5 py-0.5 rounded font-medium"
+                            style={{
+                              backgroundColor: 'var(--accent-soft)',
+                              color: 'var(--accent-sky)'
+                            }}
+                          >
+                            attached
+                          </span>
+                        )}
+                        <span
+                          className="text-[11px] font-mono"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {asset.subfolder ?? asset.modality}
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div
+          className="rounded-xl border transition-colors overflow-hidden"
+          style={{
+            backgroundColor: 'var(--bg-input)',
+            borderColor: 'var(--accent-border)'
+          }}
+        >
+        {/* Prompt with Reasoning Model Toggle & Selector (non-reasoning, non-voice studios/models only) */}
+        {showPromptWithReasoning && (
+          <div
+            className="flex items-center justify-between gap-2 px-3 py-1.5 border-b flex-wrap"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)'
+            }}
+          >
+            <div className="flex items-center gap-1">
+              <label
+                className="flex items-center gap-2 text-xs font-medium cursor-pointer select-none"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={promptWithReasoningEnabled}
+                  onChange={(e) => setPromptWithReasoningEnabled(e.target.checked)}
+                  disabled={!activeProject || isRunning}
+                  className="cursor-pointer disabled:opacity-40"
+                  style={{ accentColor: 'var(--accent-primary)' }}
+                />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+                <span>Prompt with reasoning model</span>
+              </label>
+              <InfoTooltip
+                label="Prompt with reasoning model"
+                text="First sends your prompt and attached inputs to the selected reasoning model to craft a clean, model-tailored prompt before running the target media model."
+              />
+            </div>
+
+            {promptWithReasoningEnabled && (
+              <select
+                value={effectiveReasoningModelId}
+                onChange={(e) => setPromptReasoningModelId(e.target.value)}
+                disabled={!activeProject || isRunning || reasoningModels.length === 0}
+                aria-label="Reasoning model for prompt refinement"
+                className="text-xs font-mono px-2.5 py-1 rounded border outline-none cursor-pointer disabled:opacity-40"
+                style={{
+                  backgroundColor: 'var(--bg-input)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)'
+                }}
+              >
+                {reasoningModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.id})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+
         <textarea
+          ref={textareaRef}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {
+            setPrompt(e.target.value)
+            updateMentionFromInput(e.target.value, e.target.selectionStart)
+          }}
+          onClick={(e) => updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)}
+          onKeyUp={(e) => {
+            if (
+              e.key !== 'ArrowUp' &&
+              e.key !== 'ArrowDown' &&
+              e.key !== 'Enter' &&
+              e.key !== 'Tab' &&
+              e.key !== 'Escape'
+            ) {
+              updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)
+            }
+          }}
+          onBlur={() => {
+            setTimeout(() => setMentionState(null), 120)
+          }}
           onKeyDown={handleKeyDown}
           rows={2}
           placeholder={
@@ -291,39 +635,91 @@ export function Composer() {
               Attach
             </button>
 
-            {/* Output Subfolder Selector */}
-            <div className="flex items-center gap-1">
-              <Folder className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
-              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                Save to:
-              </span>
-              <select
-                value={activeSubfolder}
-                onChange={(e) => setActiveSubfolder(e.target.value)}
-                disabled={!activeProject}
-                className="text-[11px] font-mono px-1.5 py-0.5 rounded border outline-none cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)'
-                }}
-              >
-                {folderOptions.map((folder) => (
-                  <option key={folder} value={folder}>
-                    outputs/{folder}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={!activeProject}
-                onClick={() => setCreatingFolder((v) => !v)}
-                className="p-1 rounded hover:opacity-80 cursor-pointer disabled:opacity-40"
-                style={{ color: 'var(--text-secondary)' }}
-                title="Create new output subfolder"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-              </button>
+            {/* Automatic Output Subfolder Indicator (with optional override) */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+              {!editingFolder ? (
+                <button
+                  type="button"
+                  disabled={!activeProject}
+                  onClick={() => setEditingFolder(true)}
+                  className="flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-md border cursor-pointer transition-colors disabled:opacity-40"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)'
+                  }}
+                  title="Automatically chosen from the selected model. Click to override."
+                >
+                  <span>{isCustomFolder ? 'Saving to' : 'Auto-saves to'}</span>
+                  <span className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                    outputs/{displayedFolder}
+                  </span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <select
+                    value={displayedFolder}
+                    onChange={(e) => {
+                      setActiveSubfolder(e.target.value)
+                      setEditingFolder(false)
+                    }}
+                    disabled={!activeProject}
+                    className="text-xs font-mono px-2 py-0.5 rounded border outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)'
+                    }}
+                  >
+                    {folderOptions.map((folder) => (
+                      <option key={folder} value={folder}>
+                        outputs/{folder}
+                        {folder === defaultModelFolder ? ' (auto)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!activeProject}
+                    onClick={() => setCreatingFolder((v) => !v)}
+                    className="p-1 rounded hover:opacity-80 cursor-pointer disabled:opacity-40"
+                    style={{ color: 'var(--text-secondary)' }}
+                    title="Create new output subfolder"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                  {isCustomFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSubfolder(defaultModelFolder, false)
+                        setEditingFolder(false)
+                      }}
+                      className="text-xs px-1.5 py-0.5 rounded cursor-pointer hover:underline"
+                      style={{ color: 'var(--accent-sky)' }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingFolder(false)
+                      setCreatingFolder(false)
+                    }}
+                    className="p-0.5 rounded cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    title="Close folder override"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+              <InfoTooltip
+                label="Output folder"
+                text="Outputs automatically save to the folder matching your selected model (e.g. outputs/video for Muse Video). Click the badge if you want to override it."
+              />
               {creatingFolder && (
                 <div className="flex items-center gap-1">
                   <input
@@ -336,7 +732,7 @@ export function Composer() {
                     }}
                     placeholder="new-folder"
                     autoFocus
-                    className="w-24 text-[11px] px-1.5 py-0.5 rounded border outline-none"
+                    className="w-24 text-xs px-1.5 py-0.5 rounded border outline-none"
                     style={{
                       backgroundColor: 'var(--bg-elevated)',
                       borderColor: 'var(--border-strong)',
@@ -346,7 +742,7 @@ export function Composer() {
                   <button
                     type="button"
                     onClick={() => void handleAddSubfolder()}
-                    className="text-[10px] px-1.5 py-0.5 rounded text-white font-medium cursor-pointer"
+                    className="text-xs px-1.5 py-0.5 rounded text-white font-medium cursor-pointer"
                     style={{ backgroundColor: 'var(--accent-primary)' }}
                   >
                     Create
@@ -356,19 +752,19 @@ export function Composer() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             {/* Cost Estimate Badge */}
             {costEstimate && (
               <span
-                className="text-[10px] font-mono tabular-nums px-2 py-0.5 rounded-full border"
+                className="text-sm font-mono font-semibold tabular-nums px-3 py-1 rounded-full border"
                 style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-secondary)'
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--text-primary)'
                 }}
-                title="Estimated unit pricing for selected model"
+                title={costEstimate.tooltip}
               >
-                {costEstimate}
+                Est. {costEstimate.label}
               </span>
             )}
 
@@ -377,10 +773,10 @@ export function Composer() {
               <button
                 type="button"
                 onClick={() => void cancelActiveRun()}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white cursor-pointer transition-opacity hover:opacity-90"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white cursor-pointer transition-opacity hover:opacity-90"
                 style={{ backgroundColor: 'var(--status-error)' }}
               >
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
                 <Square className="w-3 h-3 fill-current" />
                 Cancel
               </button>
@@ -394,15 +790,16 @@ export function Composer() {
                     ? 'Blocked locally: monthly budget limit reached. Click Manage Limit to adjust.'
                     : undefined
                 }
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{ backgroundColor: 'var(--accent-primary)' }}
               >
                 Run
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   )

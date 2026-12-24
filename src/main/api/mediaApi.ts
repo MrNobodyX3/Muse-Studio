@@ -162,40 +162,42 @@ export async function editImages(
     return generateImages(client, options)
   }
 
-  const form = new FormData()
-  form.append('model', options.modelId)
-  form.append('prompt', options.prompt)
-  form.append('response_format', 'b64_json')
-  if (params.size) form.append('size', params.size)
-  if (params.aspectRatio) form.append('aspect_ratio', params.aspectRatio)
-  if (params.count !== undefined) form.append('n', String(params.count))
-  if (params.quality) form.append('quality', params.quality)
-
-  const fieldName = inputImages.length > 1 ? 'image[]' : 'image'
+  const images: Array<{ image_url: string }> = []
   for (const item of inputImages) {
     const buffer = await readFile(item.absolutePath)
-    const blob = new Blob([new Uint8Array(buffer)], { type: item.asset.mimeType || 'image/png' })
-    form.append(fieldName, blob, item.asset.filename)
+    const mimeType = item.asset.mimeType || 'image/png'
+    images.push({ image_url: `data:${mimeType};base64,${buffer.toString('base64')}` })
   }
+
+  const body: Record<string, unknown> = {
+    model: options.modelId,
+    prompt: options.prompt,
+    images,
+    response_format: 'b64_json'
+  }
+  if (params.size) body.size = params.size
+  if (params.aspectRatio) body.aspect_ratio = params.aspectRatio
+  if (params.count !== undefined) body.n = params.count
+  if (params.quality) body.quality = params.quality
 
   const payload = await client.requestJson<ImagesApiResponse>('/images/edits', {
     method: 'POST',
-    body: form,
+    json: body,
     signal: options.signal,
     timeoutMs: 180_000,
     onRetry: options.onRetry
   })
 
-  const images = await resolveReturnedImages(client, payload, options.signal)
-  if (images.length === 0) {
+  const returnedImages = await resolveReturnedImages(client, payload, options.signal)
+  if (returnedImages.length === 0) {
     throw new MetaApiError('API_ERROR', 'Image edit returned no images.')
   }
 
   return {
     endpoint: '/v1/images/edits',
-    images,
+    images: returnedImages,
     usage: {
-      imagesGenerated: images.length
+      imagesGenerated: returnedImages.length
     }
   }
 }
@@ -224,50 +226,48 @@ export async function createVideoJob(
   const params = options.params ?? {}
   const inputAssets = options.inputAssets ?? []
 
-  if (inputAssets.length === 0) {
-    const body: Record<string, unknown> = {
-      model: options.modelId,
-      prompt: options.prompt
-    }
-    if (params.durationSeconds !== undefined) body.duration = params.durationSeconds
-    if (params.aspectRatio) body.aspect_ratio = params.aspectRatio
-    if (params.resolution) body.resolution = params.resolution
-
-    return client.requestJson<VideoJobResponse>('/videos', {
-      method: 'POST',
-      json: body,
-      signal: options.signal,
-      timeoutMs: 60_000,
-      onRetry: options.onRetry
-    })
+  // Meta Model API POST /v1/videos strictly requires application/json (not multipart/form-data).
+  const body: Record<string, unknown> = {
+    model: options.modelId,
+    prompt: options.prompt
   }
+  if (params.durationSeconds !== undefined) body.duration = params.durationSeconds
+  if (params.aspectRatio) body.ratio = params.aspectRatio
 
-  const form = new FormData()
-  form.append('model', options.modelId)
-  form.append('prompt', options.prompt)
-  if (params.durationSeconds !== undefined) form.append('duration', String(params.durationSeconds))
-  if (params.aspectRatio) form.append('aspect_ratio', params.aspectRatio)
-  if (params.resolution) form.append('resolution', params.resolution)
+  if (inputAssets.length > 0) {
+    const imageRefs: Array<{ image_url: string }> = []
+    const videoRefs: Array<{ video_url: string }> = []
+    const audioRefs: Array<{ audio_url: string }> = []
 
-  for (const item of inputAssets) {
-    const buffer = await readFile(item.absolutePath)
-    const blob = new Blob([new Uint8Array(buffer)], {
-      type: item.asset.mimeType || 'application/octet-stream'
-    })
-    const field =
-      item.asset.modality === 'video'
-        ? 'input_video'
-        : item.asset.modality === 'audio'
-          ? 'input_audio'
-          : 'input_reference'
-    form.append(field, blob, item.asset.filename)
+    for (const item of inputAssets) {
+      const buffer = await readFile(item.absolutePath)
+      const mimeType = item.asset.mimeType || 'application/octet-stream'
+      const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
+      if (item.asset.modality === 'video') {
+        videoRefs.push({ video_url: dataUrl })
+      } else if (item.asset.modality === 'audio') {
+        audioRefs.push({ audio_url: dataUrl })
+      } else {
+        imageRefs.push({ image_url: dataUrl })
+      }
+    }
+
+    if (imageRefs.length > 0) {
+      body.reference_images = imageRefs
+    }
+    if (videoRefs.length > 0) {
+      body.reference_videos = videoRefs
+    }
+    if (audioRefs.length > 0) {
+      body.reference_audios = audioRefs
+    }
   }
 
   return client.requestJson<VideoJobResponse>('/videos', {
     method: 'POST',
-    body: form,
+    json: body,
     signal: options.signal,
-    timeoutMs: 120_000,
+    timeoutMs: inputAssets.length > 0 ? 120_000 : 60_000,
     onRetry: options.onRetry
   })
 }

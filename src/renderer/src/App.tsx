@@ -85,6 +85,7 @@ function ToastContainer() {
 }
 
 export function App() {
+  const activeStudio = useAppStore((s) => s.activeStudio)
   const initialize = useAppStore((s) => s.initialize)
   const subscribeEvents = useAppStore((s) => s.subscribeEvents)
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
@@ -130,6 +131,7 @@ export function App() {
 
   return (
     <div
+      data-studio={activeStudio}
       className="h-screen w-screen flex flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
@@ -163,7 +165,7 @@ export function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {!sidebarCollapsed && (
           <div
-            className="w-[260px] shrink-0 border-r flex flex-col min-h-0 overflow-hidden"
+            className="w-[280px] shrink-0 border-r flex flex-col min-h-0 overflow-hidden"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)'
@@ -185,7 +187,7 @@ export function App() {
 
         {!inspectorCollapsed && (
           <div
-            className="w-[300px] shrink-0 border-l flex flex-col min-h-0 overflow-hidden"
+            className="w-[332px] shrink-0 border-l flex flex-col min-h-0 overflow-hidden"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)'

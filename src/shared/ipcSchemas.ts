@@ -283,6 +283,63 @@ export const ModelPricingSchema = z.object({
   notes: z.string().optional()
 })
 
+export const ReasoningParameterCapabilitiesSchema = z.object({
+  endpoints: z.array(ReasoningEndpointSchema),
+  reasoningEfforts: z.array(ReasoningEffortSchema).optional(),
+  supportsTemperature: z.boolean(),
+  minTemperature: z.number().optional(),
+  maxTemperature: z.number().optional(),
+  defaultTemperature: z.number().optional(),
+  supportsMaxTokens: z.boolean(),
+  minMaxTokens: z.number().int().positive().optional(),
+  maxMaxTokens: z.number().int().positive().optional(),
+  defaultMaxTokens: z.number().int().positive().optional(),
+  supportsSystemPrompt: z.boolean()
+})
+
+export const ImageParameterCapabilitiesSchema = z.object({
+  modes: z.array(ImageModeSchema),
+  sizes: z.array(z.string()),
+  aspectRatios: z.array(z.string()),
+  qualities: z.array(z.string()),
+  minCount: z.number().int().positive(),
+  maxCount: z.number().int().positive(),
+  maxReferenceImages: z.number().int().nonnegative().optional()
+})
+
+export const VideoParameterCapabilitiesSchema = z.object({
+  minDurationSeconds: z.number().int().positive(),
+  maxDurationSeconds: z.number().int().positive(),
+  defaultDurationSeconds: z.number().int().positive(),
+  aspectRatios: z.array(z.string()),
+  resolutions: z.array(z.string()),
+  supportsInputAssets: z.boolean()
+})
+
+export const VoiceParameterCapabilitiesSchema = z.object({
+  modes: z.array(VoiceModeSchema),
+  supportsLanguage: z.boolean(),
+  supportsDiarize: z.boolean(),
+  supportsDelegatedModel: z.boolean(),
+  sampleRates: z.array(z.number().int().positive()).optional()
+})
+
+export const SegmentParameterCapabilitiesSchema = z.object({
+  supportsTextPrompts: z.boolean(),
+  supportsPoints: z.boolean(),
+  supportsBoxes: z.boolean(),
+  supportsFrameCount: z.boolean(),
+  maxFrameCount: z.number().int().positive().optional()
+})
+
+export const ModelParameterCapabilitiesSchema = z.object({
+  reasoning: ReasoningParameterCapabilitiesSchema.optional(),
+  image: ImageParameterCapabilitiesSchema.optional(),
+  video: VideoParameterCapabilitiesSchema.optional(),
+  voice: VoiceParameterCapabilitiesSchema.optional(),
+  segment: SegmentParameterCapabilitiesSchema.optional()
+})
+
 export const ModelInfoSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -298,6 +355,7 @@ export const ModelInfoSchema = z.object({
   supportsReasoningEffort: z.boolean().optional(),
   supportedReasoningEfforts: z.array(ReasoningEffortSchema).optional(),
   supportsStreaming: z.boolean().optional(),
+  parameterCapabilities: ModelParameterCapabilitiesSchema.optional(),
   pricing: ModelPricingSchema,
   source: z.enum(['builtin', 'live', 'merged']),
   availableInApi: z.boolean(),
@@ -465,6 +523,12 @@ export const SegmentParamsSchema = z.object({
   frameCount: z.number().int().min(1).max(10_000).optional()
 })
 
+export const PromptWithReasoningConfigSchema = z.object({
+  enabled: z.boolean(),
+  modelId: z.string().trim().min(1).max(128),
+  reasoningEffort: ReasoningEffortSchema.optional()
+})
+
 export const RunRequestSchema = z.object({
   runId: z.string().min(1).max(128).optional(),
   projectId: z.string().min(1),
@@ -473,6 +537,7 @@ export const RunRequestSchema = z.object({
   prompt: z.string().max(500_000),
   inputAssetIds: z.array(z.string().min(1)).max(50),
   outputSubfolder: z.string().trim().min(1).max(100).optional(),
+  promptWithReasoning: PromptWithReasoningConfigSchema.optional(),
   reasoning: ReasoningParamsSchema.optional(),
   image: ImageParamsSchema.optional(),
   video: VideoParamsSchema.optional(),
@@ -486,6 +551,10 @@ export const RunRecordSchema = z.object({
   studioMode: StudioModeSchema,
   modelId: z.string().min(1),
   prompt: z.string(),
+  refinedPrompt: z.string().optional(),
+  promptReasoningModelId: z.string().optional(),
+  promptReasoningUsage: UsageMetricsSchema.optional(),
+  promptReasoningCostUsd: z.number().nonnegative().optional(),
   status: RunStatusSchema,
   createdAt: z.string(),
   updatedAt: z.string(),

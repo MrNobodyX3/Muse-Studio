@@ -8,8 +8,25 @@ import type {
   StudioMode,
   VoiceMode
 } from '@shared/types'
-import { ALL_REASONING_EFFORTS } from '@shared/modelCatalog'
+import {
+  ALL_REASONING_EFFORTS,
+  DEFAULT_MODEL_BY_STUDIO,
+  getBuiltinModel
+} from '@shared/modelCatalog'
 import { useAppStore } from '../../store/useAppStore'
+import { InfoTooltip } from '../common/InfoTooltip'
+
+function ParamLabel({ label, tooltip }: { label: string; tooltip: string }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-xs font-medium"
+      style={{ color: 'var(--text-secondary)' }}
+    >
+      <span>{label}</span>
+      <InfoTooltip label={label} text={tooltip} />
+    </span>
+  )
+}
 
 const STUDIO_LABELS: Record<StudioMode, string> = {
   reasoning: 'Reasoning & Multimodal',
@@ -39,6 +56,7 @@ export function InspectorPanel() {
 
   const runs = useAppStore((s) => s.runs)
   const activeRunId = useAppStore((s) => s.activeRunId)
+  const activeRefinedPrompt = useAppStore((s) => s.activeRefinedPrompt)
   const isRunning = useAppStore((s) => s.isRunning)
 
   const syncModels = useAppStore((s) => s.syncModels)
@@ -49,11 +67,7 @@ export function InspectorPanel() {
   const updateVoiceParams = useAppStore((s) => s.updateVoiceParams)
   const updateSegmentParams = useAppStore((s) => s.updateSegmentParams)
 
-  const activeModelId = selectedModelByStudio[activeStudio]
-  const activeModel = useMemo(
-    () => models.find((m) => m.id === activeModelId),
-    [models, activeModelId]
-  )
+  const rawActiveModelId = selectedModelByStudio[activeStudio]
 
   const groupedModels = useMemo(() => {
     const groups: Record<StudioMode, ModelInfo[]> = {
@@ -71,6 +85,18 @@ export function InspectorPanel() {
     return groups
   }, [models])
 
+  const studioModels = groupedModels[activeStudio]
+
+  const activeModel = useMemo(
+    () =>
+      studioModels.find((m) => m.id === rawActiveModelId) ??
+      studioModels[0] ??
+      getBuiltinModel(DEFAULT_MODEL_BY_STUDIO[activeStudio]),
+    [studioModels, rawActiveModelId, activeStudio]
+  )
+  const activeModelId = activeModel?.id ?? DEFAULT_MODEL_BY_STUDIO[activeStudio]
+  const paramMode = activeStudio
+
   const activeRun = useMemo(() => {
     if (activeRunId) {
       return runs.find((r) => r.id === activeRunId) ?? null
@@ -79,7 +105,15 @@ export function InspectorPanel() {
   }, [runs, activeRunId, activeStudio])
 
   const attachedImageCount = attachedInputs.filter((a) => a.modality === 'image').length
-  const efforts = activeModel?.supportedReasoningEfforts ?? ALL_REASONING_EFFORTS
+  const rCaps = activeModel?.parameterCapabilities?.reasoning
+  const iCaps = activeModel?.parameterCapabilities?.image
+  const vCaps = activeModel?.parameterCapabilities?.video
+  const voCaps = activeModel?.parameterCapabilities?.voice
+  const sCaps = activeModel?.parameterCapabilities?.segment
+
+  const endpoints = rCaps?.endpoints ?? (['chat_completions', 'responses'] as ReasoningEndpoint[])
+  const efforts = rCaps?.reasoningEfforts ?? activeModel?.supportedReasoningEfforts ?? ALL_REASONING_EFFORTS
+  const videoUnitPrice = activeModel?.pricing.perVideoSecond ?? 0.08
 
   return (
     <aside
@@ -124,11 +158,11 @@ export function InspectorPanel() {
       <div className="flex-1 overflow-y-auto p-3.5 space-y-5">
         {/* MODEL PICKER */}
         <section className="space-y-2">
-          <label
+                  <label
             className="block text-[11px] font-semibold uppercase tracking-wider"
-            style={{ color: 'var(--text-secondary)' }}
+            style={{ color: 'var(--accent-sky)' }}
           >
-            Model
+            {STUDIO_LABELS[activeStudio]} Model
           </label>
           <select
             value={activeModelId}
@@ -136,23 +170,15 @@ export function InspectorPanel() {
             className="w-full text-xs font-mono px-2.5 py-2 rounded-lg border outline-none cursor-pointer"
             style={{
               backgroundColor: 'var(--bg-input)',
-              borderColor: 'var(--border-strong)',
+              borderColor: 'var(--accent-border)',
               color: 'var(--text-primary)'
             }}
           >
-            {(Object.keys(STUDIO_LABELS) as StudioMode[]).map((mode) => {
-              const list = groupedModels[mode]
-              if (list.length === 0) return null
-              return (
-                <optgroup key={mode} label={STUDIO_LABELS[mode]}>
-                  {list.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.id})
-                    </option>
-                  ))}
-                </optgroup>
-              )
-            })}
+            {studioModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.id})
+              </option>
+            ))}
           </select>
 
           {activeModel && (
@@ -163,16 +189,16 @@ export function InspectorPanel() {
                 borderColor: 'var(--border-subtle)'
               }}
             >
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                 {activeModel.description}
               </p>
-              <div className="flex flex-wrap gap-1 pt-0.5">
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {activeModel.contextWindow && (
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
+                    className="text-xs font-mono tabular-nums px-2 py-0.5 rounded"
                     style={{
                       backgroundColor: 'var(--bg-hover)',
-                      color: 'var(--text-muted)'
+                      color: 'var(--text-secondary)'
                     }}
                   >
                     {Math.round(activeModel.contextWindow / 1024)}K ctx
@@ -180,7 +206,7 @@ export function InspectorPanel() {
                 )}
                 {activeModel.pricing.unitType === 'tokens' && (
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
+                    className="text-xs font-mono font-semibold tabular-nums px-2 py-0.5 rounded"
                     style={{
                       backgroundColor: 'var(--accent-soft)',
                       color: 'var(--accent-sky)'
@@ -191,7 +217,7 @@ export function InspectorPanel() {
                 )}
                 {activeModel.pricing.unitType === 'image' && (
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
+                    className="text-xs font-mono font-semibold tabular-nums px-2 py-0.5 rounded"
                     style={{
                       backgroundColor: 'var(--accent-soft)',
                       color: 'var(--accent-sky)'
@@ -202,7 +228,7 @@ export function InspectorPanel() {
                 )}
                 {activeModel.pricing.unitType === 'video_second' && (
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
+                    className="text-xs font-mono font-semibold tabular-nums px-2 py-0.5 rounded"
                     style={{
                       backgroundColor: 'var(--accent-soft)',
                       color: 'var(--accent-sky)'
@@ -213,13 +239,24 @@ export function InspectorPanel() {
                 )}
                 {activeModel.pricing.unitType === 'audio_minute' && (
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
+                    className="text-xs font-mono font-semibold tabular-nums px-2 py-0.5 rounded"
                     style={{
                       backgroundColor: 'var(--accent-soft)',
                       color: 'var(--accent-sky)'
                     }}
                   >
                     ${activeModel.pricing.perAudioMinute?.toFixed(3)}/min
+                  </span>
+                )}
+                {activeModel.pricing.unitType === 'sam_image' && (
+                  <span
+                    className="text-xs font-mono font-semibold tabular-nums px-2 py-0.5 rounded"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-sky)'
+                    }}
+                  >
+                    ${activeModel.pricing.per1KSamImages?.toFixed(2)}/1K imgs
                   </span>
                 )}
               </div>
@@ -239,138 +276,163 @@ export function InspectorPanel() {
             </span>
           </div>
 
-          {activeStudio === 'reasoning' && (
+          {paramMode === 'reasoning' && (
             <div className="space-y-3">
               {/* Endpoint */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  API Endpoint
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(['chat_completions', 'responses'] as ReasoningEndpoint[]).map((ep) => {
-                    const active = (reasoningParams.endpoint ?? 'chat_completions') === ep
-                    return (
-                      <button
-                        key={ep}
-                        type="button"
-                        onClick={() => updateReasoningParams({ endpoint: ep })}
-                        className="text-[10px] font-mono py-1.5 px-2 rounded-md border cursor-pointer transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                          borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
-                          color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
-                        }}
-                      >
-                        {ep === 'chat_completions' ? '/chat/completions' : '/responses'}
-                      </button>
-                    )
-                  })}
+              {endpoints.length > 0 && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="API Endpoint"
+                    tooltip="Selects the Meta API endpoint used for this reasoning model (/chat/completions for standard chat or /responses for stateful responses)."
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {endpoints.map((ep) => {
+                      const active = (reasoningParams.endpoint ?? endpoints[0]) === ep
+                      return (
+                        <button
+                          key={ep}
+                          type="button"
+                          onClick={() => updateReasoningParams({ endpoint: ep })}
+                          className="text-xs font-mono py-1.5 px-2 rounded-md border cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                            borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                          }}
+                        >
+                          {ep === 'chat_completions' ? '/chat/completions' : '/responses'}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Reasoning Effort */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Reasoning Effort
-                </label>
-                <div className="grid grid-cols-3 gap-1">
-                  {efforts.map((effort: ReasoningEffort) => {
-                    const active = (reasoningParams.reasoningEffort ?? 'medium') === effort
-                    return (
-                      <button
-                        key={effort}
-                        type="button"
-                        onClick={() => updateReasoningParams({ reasoningEffort: effort })}
-                        className="text-[10px] capitalize py-1 rounded border cursor-pointer transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                          borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
-                          color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
-                        }}
-                      >
-                        {effort}
-                      </button>
-                    )
-                  })}
+              {efforts.length > 0 && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Reasoning Effort"
+                    tooltip="Controls how much internal thinking the model performs before answering. Higher effort improves complex problem-solving but uses more output tokens."
+                  />
+                  <div className="grid grid-cols-3 gap-1">
+                    {efforts.map((effort: ReasoningEffort) => {
+                      const active = (reasoningParams.reasoningEffort ?? 'medium') === effort
+                      return (
+                        <button
+                          key={effort}
+                          type="button"
+                          onClick={() => updateReasoningParams({ reasoningEffort: effort })}
+                          className="text-xs capitalize py-1 rounded border cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                            borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                          }}
+                        >
+                          {effort}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Temperature */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px]">
-                  <span style={{ color: 'var(--text-secondary)' }}>Temperature</span>
-                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                    {(reasoningParams.temperature ?? 0.7).toFixed(2)}
-                  </span>
+              {rCaps?.supportsTemperature !== false && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <ParamLabel
+                      label="Temperature"
+                      tooltip="Controls randomness in token sampling. Lower values (0.0–0.3) are more deterministic; higher values (0.8–2.0) are more creative."
+                    />
+                    <span className="font-mono tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {(reasoningParams.temperature ?? rCaps?.defaultTemperature ?? 0.7).toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={rCaps?.minTemperature ?? 0}
+                    max={rCaps?.maxTemperature ?? 2}
+                    step={0.05}
+                    value={reasoningParams.temperature ?? rCaps?.defaultTemperature ?? 0.7}
+                    onChange={(e) =>
+                      updateReasoningParams({ temperature: parseFloat(e.target.value) })
+                    }
+                    className="w-full"
+                    style={{ accentColor: 'var(--accent-primary)' }}
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.05}
-                  value={reasoningParams.temperature ?? 0.7}
-                  onChange={(e) =>
-                    updateReasoningParams({ temperature: parseFloat(e.target.value) })
-                  }
-                  className="w-full accent-[#0064E0]"
-                />
-              </div>
+              )}
 
               {/* Max Tokens */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Max Output Tokens
-                </label>
-                <input
-                  type="number"
-                  min={64}
-                  max={131072}
-                  step={256}
-                  value={reasoningParams.maxTokens ?? 4096}
-                  onChange={(e) =>
-                    updateReasoningParams({
-                      maxTokens: Math.max(64, parseInt(e.target.value, 10) || 4096)
-                    })
-                  }
-                  className="w-full text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg border outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-input)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)'
-                  }}
-                />
-              </div>
+              {rCaps?.supportsMaxTokens !== false && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Max Output Tokens"
+                    tooltip="Maximum number of tokens the model may generate in a single response, including reasoning tokens."
+                  />
+                  <input
+                    type="number"
+                    min={rCaps?.minMaxTokens ?? 64}
+                    max={rCaps?.maxMaxTokens ?? activeModel?.maxOutputTokens ?? 131072}
+                    step={256}
+                    value={reasoningParams.maxTokens ?? rCaps?.defaultMaxTokens ?? 4096}
+                    onChange={(e) =>
+                      updateReasoningParams({
+                        maxTokens: Math.max(
+                          rCaps?.minMaxTokens ?? 64,
+                          Math.min(
+                            rCaps?.maxMaxTokens ?? activeModel?.maxOutputTokens ?? 131072,
+                            parseInt(e.target.value, 10) || 4096
+                          )
+                        )
+                      })
+                    }
+                    className="w-full text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  />
+                </div>
+              )}
 
               {/* System Prompt */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  System Prompt
-                </label>
-                <textarea
-                  rows={4}
-                  value={reasoningParams.systemPrompt ?? ''}
-                  onChange={(e) => updateReasoningParams({ systemPrompt: e.target.value })}
-                  placeholder="Optional instructions for the model..."
-                  className="w-full text-xs px-2.5 py-2 rounded-lg border outline-none resize-y"
-                  style={{
-                    backgroundColor: 'var(--bg-input)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)'
-                  }}
-                />
-              </div>
+              {rCaps?.supportsSystemPrompt !== false && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="System Prompt"
+                    tooltip="Persistent high-priority instructions prepended to the conversation to guide persona, format, or constraints."
+                  />
+                  <textarea
+                    rows={4}
+                    value={reasoningParams.systemPrompt ?? ''}
+                    onChange={(e) => updateReasoningParams({ systemPrompt: e.target.value })}
+                    placeholder="Optional instructions for the model..."
+                    className="w-full text-xs px-2.5 py-2 rounded-lg border outline-none resize-y"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
-          {activeStudio === 'image' && (
+          {paramMode === 'image' && (
             <div className="space-y-3">
               {/* Mode */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Mode
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Mode"
+                  tooltip="Generate creates new images from text; Edit modifies attached reference images according to your prompt."
+                />
                 <div className="grid grid-cols-2 gap-1.5">
-                  {(['generate', 'edit'] as ImageMode[]).map((mode) => {
+                  {(iCaps?.modes ?? (['generate', 'edit'] as ImageMode[])).map((mode) => {
                     const active = (imageParams.mode ?? 'generate') === mode
                     return (
                       <button
@@ -390,19 +452,21 @@ export function InspectorPanel() {
                   })}
                 </div>
                 {attachedImageCount > 0 && (
-                  <p className="text-[10px]" style={{ color: 'var(--accent-sky)' }}>
-                    {attachedImageCount} image input(s) attached — edit mode will refine them.
+                  <p className="text-xs" style={{ color: 'var(--accent-sky)' }}>
+                    {attachedImageCount} image input(s) attached
+                    {iCaps?.maxReferenceImages ? ` (max ${iCaps.maxReferenceImages})` : ''}.
                   </p>
                 )}
               </div>
 
               {/* Size */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Size
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Size"
+                  tooltip="Pixel dimensions (width × height) supported by the selected image model."
+                />
                 <select
-                  value={imageParams.size ?? '1024x1024'}
+                  value={imageParams.size ?? iCaps?.sizes[0] ?? '1024x1024'}
                   onChange={(e) => updateImageParams({ size: e.target.value })}
                   className="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border outline-none"
                   style={{
@@ -411,28 +475,37 @@ export function InspectorPanel() {
                     color: 'var(--text-primary)'
                   }}
                 >
-                  <option value="1024x1024">1024×1024 (1:1)</option>
-                  <option value="1024x1536">1024×1536 (2:3)</option>
-                  <option value="1536x1024">1536×1024 (3:2)</option>
-                  <option value="1280x720">1280×720 (16:9)</option>
-                  <option value="720x1280">720×1280 (9:16)</option>
+                  {(
+                    iCaps?.sizes ?? [
+                      '1024x1024',
+                      '1024x1536',
+                      '1536x1024',
+                      '1280x720',
+                      '720x1280'
+                    ]
+                  ).map((size) => (
+                    <option key={size} value={size}>
+                      {size.replace('x', '×')}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               {/* Aspect Ratio */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Aspect Ratio
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Aspect Ratio"
+                  tooltip="Target framing proportion for the generated image."
+                />
                 <div className="grid grid-cols-5 gap-1">
-                  {['1:1', '16:9', '9:16', '3:2', '2:3'].map((ratio) => {
+                  {(iCaps?.aspectRatios ?? ['1:1', '16:9', '9:16', '3:2', '2:3']).map((ratio) => {
                     const active = (imageParams.aspectRatio ?? '1:1') === ratio
                     return (
                       <button
                         key={ratio}
                         type="button"
                         onClick={() => updateImageParams({ aspectRatio: ratio })}
-                        className="text-[10px] font-mono py-1 rounded border cursor-pointer"
+                        className="text-xs font-mono py-1 rounded border cursor-pointer"
                         style={{
                           backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                           borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
@@ -447,82 +520,97 @@ export function InspectorPanel() {
               </div>
 
               {/* Count */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px]">
-                  <span style={{ color: 'var(--text-secondary)' }}>Image Count</span>
-                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                    {imageParams.count ?? 1}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <ParamLabel
+                    label="Image Count"
+                    tooltip="Number of image variations to generate in a single run. Total cost scales linearly with count."
+                  />
+                  <span className="font-mono tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {imageParams.count ?? iCaps?.minCount ?? 1}
                   </span>
                 </div>
                 <input
                   type="range"
-                  min={1}
-                  max={4}
+                  min={iCaps?.minCount ?? 1}
+                  max={iCaps?.maxCount ?? 4}
                   step={1}
-                  value={imageParams.count ?? 1}
+                  disabled={(iCaps?.minCount ?? 1) === (iCaps?.maxCount ?? 4)}
+                  value={imageParams.count ?? iCaps?.minCount ?? 1}
                   onChange={(e) => updateImageParams({ count: parseInt(e.target.value, 10) })}
-                  className="w-full accent-[#0064E0]"
+                  className="w-full"
+                  style={{ accentColor: 'var(--accent-primary)' }}
                 />
               </div>
 
               {/* Quality */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Quality
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Quality"
+                  tooltip="Rendering detail level supported by the selected image model."
+                />
                 <select
-                  value={imageParams.quality ?? 'auto'}
+                  value={imageParams.quality ?? iCaps?.qualities[0] ?? 'auto'}
                   onChange={(e) => updateImageParams({ quality: e.target.value })}
-                  className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
+                  className="w-full text-xs capitalize px-2.5 py-1.5 rounded-lg border outline-none"
                   style={{
                     backgroundColor: 'var(--bg-input)',
                     borderColor: 'var(--border-subtle)',
                     color: 'var(--text-primary)'
                   }}
                 >
-                  <option value="auto">Auto</option>
-                  <option value="standard">Standard</option>
-                  <option value="high">High</option>
+                  {(iCaps?.qualities ?? ['auto', 'standard', 'high']).map((q) => (
+                    <option key={q} value={q}>
+                      {q}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
           )}
 
-          {activeStudio === 'video' && (
+          {paramMode === 'video' && (
             <div className="space-y-3">
               {/* Duration */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px]">
-                  <span style={{ color: 'var(--text-secondary)' }}>Duration</span>
-                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                    {videoParams.durationSeconds ?? 5}s
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <ParamLabel
+                    label="Duration"
+                    tooltip="Length of the generated video clip in seconds. Cost scales per second of generated video."
+                  />
+                  <span className="font-mono tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {videoParams.durationSeconds ?? vCaps?.defaultDurationSeconds ?? 5}s
                   </span>
                 </div>
                 <input
                   type="range"
-                  min={4}
-                  max={30}
+                  min={vCaps?.minDurationSeconds ?? 4}
+                  max={vCaps?.maxDurationSeconds ?? 30}
                   step={1}
-                  value={videoParams.durationSeconds ?? 5}
+                  value={videoParams.durationSeconds ?? vCaps?.defaultDurationSeconds ?? 5}
                   onChange={(e) =>
                     updateVideoParams({ durationSeconds: parseInt(e.target.value, 10) })
                   }
-                  className="w-full accent-[#0064E0]"
+                  className="w-full"
+                  style={{ accentColor: 'var(--accent-primary)' }}
                 />
-                <div className="flex justify-between text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  <span>4s</span>
-                  <span>Est. ${((videoParams.durationSeconds ?? 5) * 0.08).toFixed(2)}</span>
-                  <span>30s</span>
+                <div className="flex justify-between text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  <span>{vCaps?.minDurationSeconds ?? 4}s</span>
+                  <span className="font-mono font-semibold" style={{ color: 'var(--accent-sky)' }}>
+                    Est. ${((videoParams.durationSeconds ?? vCaps?.defaultDurationSeconds ?? 5) * videoUnitPrice).toFixed(2)}
+                  </span>
+                  <span>{vCaps?.maxDurationSeconds ?? 30}s</span>
                 </div>
               </div>
 
               {/* Aspect Ratio */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Aspect Ratio
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Aspect Ratio"
+                  tooltip="Video frame orientation (16:9 widescreen, 9:16 vertical, or 1:1 square)."
+                />
                 <div className="grid grid-cols-3 gap-1.5">
-                  {['16:9', '9:16', '1:1'].map((ratio) => {
+                  {(vCaps?.aspectRatios ?? ['16:9', '9:16', '1:1']).map((ratio) => {
                     const active = (videoParams.aspectRatio ?? '16:9') === ratio
                     return (
                       <button
@@ -544,12 +632,13 @@ export function InspectorPanel() {
               </div>
 
               {/* Resolution */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Resolution
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Resolution"
+                  tooltip="Output video resolution supported by the selected video model."
+                />
                 <select
-                  value={videoParams.resolution ?? '720p'}
+                  value={videoParams.resolution ?? vCaps?.resolutions[0] ?? '720p'}
                   onChange={(e) => updateVideoParams({ resolution: e.target.value })}
                   className="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border outline-none"
                   style={{
@@ -558,22 +647,26 @@ export function InspectorPanel() {
                     color: 'var(--text-primary)'
                   }}
                 >
-                  <option value="720p">720p (Native Audio)</option>
-                  <option value="480p">480p (Fast Preview)</option>
+                  {(vCaps?.resolutions ?? ['720p', '480p']).map((res) => (
+                    <option key={res} value={res}>
+                      {res === '720p' ? '720p (Native Audio)' : res === '480p' ? '480p (Fast Preview)' : res}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
           )}
 
-          {activeStudio === 'voice' && (
+          {paramMode === 'voice' && (
             <div className="space-y-3">
               {/* Mode */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Voice Mode
-                </label>
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Voice Mode"
+                  tooltip="Batch Transcribe processes uploaded audio files; Realtime ASR streams live transcription; Realtime Voice enables live speech-to-speech."
+                />
                 <select
-                  value={voiceParams.mode ?? 'batch_transcribe'}
+                  value={voiceParams.mode ?? voCaps?.modes[0] ?? 'batch_transcribe'}
                   onChange={(e) => updateVoiceParams({ mode: e.target.value as VoiceMode })}
                   className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
                   style={{
@@ -582,51 +675,67 @@ export function InspectorPanel() {
                     color: 'var(--text-primary)'
                   }}
                 >
-                  <option value="batch_transcribe">Batch Transcribe</option>
-                  <option value="realtime_asr">Realtime ASR (WebSocket)</option>
-                  <option value="realtime_voice">Realtime Voice (Speech-to-Speech)</option>
+                  {(voCaps?.modes ?? (['batch_transcribe', 'realtime_asr', 'realtime_voice'] as VoiceMode[])).map((m) => (
+                    <option key={m} value={m}>
+                      {m === 'batch_transcribe'
+                        ? 'Batch Transcribe'
+                        : m === 'realtime_asr'
+                          ? 'Realtime ASR (WebSocket)'
+                          : 'Realtime Voice (Speech-to-Speech)'}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               {/* Language */}
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Language (optional)
-                </label>
-                <input
-                  type="text"
-                  value={voiceParams.language ?? ''}
-                  onChange={(e) => updateVoiceParams({ language: e.target.value })}
-                  placeholder="auto (e.g. en, es, fr)"
-                  className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-input)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)'
-                  }}
-                />
-              </div>
+              {voCaps?.supportsLanguage !== false && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Language (optional)"
+                    tooltip="ISO language code hint (e.g. en, es, fr) to improve transcription accuracy, or leave blank for auto-detection."
+                  />
+                  <input
+                    type="text"
+                    value={voiceParams.language ?? ''}
+                    onChange={(e) => updateVoiceParams({ language: e.target.value })}
+                    placeholder="auto (e.g. en, es, fr)"
+                    className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Diarization */}
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span style={{ color: 'var(--text-secondary)' }}>Speaker Diarization</span>
-                <input
-                  type="checkbox"
-                  checked={voiceParams.diarize ?? true}
-                  onChange={(e) => updateVoiceParams({ diarize: e.target.checked })}
-                  className="accent-[#0064E0]"
-                />
-              </label>
+              {voCaps?.supportsDiarize !== false && (
+                <div className="flex items-center justify-between text-xs">
+                  <ParamLabel
+                    label="Speaker Diarization"
+                    tooltip="Identifies and separates different speakers in the audio transcript."
+                  />
+                  <input
+                    type="checkbox"
+                    checked={voiceParams.diarize ?? true}
+                    onChange={(e) => updateVoiceParams({ diarize: e.target.checked })}
+                    className="cursor-pointer"
+                    style={{ accentColor: 'var(--accent-primary)' }}
+                  />
+                </div>
+              )}
 
-              {/* Delegated Model for Realtime Voice */}
-              {voiceParams.mode === 'realtime_voice' && (
-                <div className="space-y-1">
-                  <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Delegated Reasoning Model
-                  </label>
+              {/* Sample Rate */}
+              {voCaps?.sampleRates && voCaps.sampleRates.length > 0 && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Sample Rate"
+                    tooltip="Audio sample rate (Hz) used for streaming or transcription."
+                  />
                   <select
-                    value={voiceParams.delegatedModelId ?? 'muse-ember-1.1'}
-                    onChange={(e) => updateVoiceParams({ delegatedModelId: e.target.value })}
+                    value={voiceParams.sampleRate ?? voCaps.sampleRates[0]}
+                    onChange={(e) => updateVoiceParams({ sampleRate: parseInt(e.target.value, 10) })}
                     className="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border outline-none"
                     style={{
                       backgroundColor: 'var(--bg-input)',
@@ -634,81 +743,151 @@ export function InspectorPanel() {
                       color: 'var(--text-primary)'
                     }}
                   >
-                    {groupedModels.reasoning.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
+                    {voCaps.sampleRates.map((sr) => (
+                      <option key={sr} value={sr}>
+                        {sr.toLocaleString()} Hz
                       </option>
                     ))}
                   </select>
                 </div>
               )}
+
+              {/* Delegated Model for Realtime Voice */}
+              {(voCaps?.supportsDelegatedModel ?? voiceParams.mode === 'realtime_voice') &&
+                voiceParams.mode === 'realtime_voice' && (
+                  <div className="space-y-1.5">
+                    <ParamLabel
+                      label="Delegated Reasoning Model"
+                      tooltip="Reasoning model that handles complex tool calls or deep logic delegated from the realtime voice session."
+                    />
+                    <select
+                      value={voiceParams.delegatedModelId ?? 'muse-ember-1.1'}
+                      onChange={(e) => updateVoiceParams({ delegatedModelId: e.target.value })}
+                      className="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-input)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)'
+                      }}
+                    >
+                      {groupedModels.reasoning.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
             </div>
           )}
 
-          {activeStudio === 'segment' && (
+          {paramMode === 'segment' && (
             <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Text Prompts (comma-separated)
-                </label>
-                <input
-                  type="text"
-                  value={(segmentParams.textPrompts ?? []).join(', ')}
-                  onChange={(e) =>
-                    updateSegmentParams({
-                      textPrompts: e.target.value
-                        .split(',')
-                        .map((s) => s.trim())
-                        .filter(Boolean)
-                    })
-                  }
-                  placeholder="person, chair, mug"
-                  className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-input)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)'
-                  }}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-                <div
-                  className="rounded-lg border p-2 text-center"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-subtle)'
-                  }}
-                >
-                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {segmentParams.points?.length ?? 0}
-                  </div>
-                  <div style={{ color: 'var(--text-muted)' }}>Points</div>
+              {sCaps?.supportsTextPrompts !== false && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Text Prompts (comma-separated)"
+                    tooltip="Comma-separated object labels (e.g. person, chair, mug) to detect and segment in the image or video."
+                  />
+                  <input
+                    type="text"
+                    value={(segmentParams.textPrompts ?? []).join(', ')}
+                    onChange={(e) =>
+                      updateSegmentParams({
+                        textPrompts: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                      })
+                    }
+                    placeholder="person, chair, mug"
+                    className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  />
                 </div>
-                <div
-                  className="rounded-lg border p-2 text-center"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-subtle)'
-                  }}
-                >
-                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {segmentParams.boxes?.length ?? 0}
+              )}
+
+              {(sCaps?.supportsPoints !== false || sCaps?.supportsBoxes !== false) && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <ParamLabel
+                      label="Geometric Prompts"
+                      tooltip="Foreground/background click points and bounding boxes drawn directly on the canvas to guide segmentation."
+                    />
                   </div>
-                  <div style={{ color: 'var(--text-muted)' }}>Boxes</div>
+                  <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                    <div
+                      className="rounded-lg border p-2 text-center"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-subtle)'
+                      }}
+                    >
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {segmentParams.points?.length ?? 0}
+                      </div>
+                      <div style={{ color: 'var(--text-muted)' }}>Points</div>
+                    </div>
+                    <div
+                      className="rounded-lg border p-2 text-center"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-subtle)'
+                      }}
+                    >
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {segmentParams.boxes?.length ?? 0}
+                      </div>
+                      <div style={{ color: 'var(--text-muted)' }}>Boxes</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updateSegmentParams({ points: [], boxes: [] })}
+                    className="w-full text-xs py-1.5 rounded-md border cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    Clear Geometric Prompts
+                  </button>
+                </>
+              )}
+
+              {sCaps?.supportsFrameCount && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Video Frame Count"
+                    tooltip="Maximum number of video frames to track and segment when a video input is attached."
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={sCaps.maxFrameCount ?? 300}
+                    value={segmentParams.frameCount ?? 30}
+                    onChange={(e) =>
+                      updateSegmentParams({
+                        frameCount: Math.max(
+                          1,
+                          Math.min(sCaps.maxFrameCount ?? 300, parseInt(e.target.value, 10) || 30)
+                        )
+                      })
+                    }
+                    className="w-full text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  />
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => updateSegmentParams({ points: [], boxes: [] })}
-                className="w-full text-[11px] py-1.5 rounded-md border cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-secondary)'
-                }}
-              >
-                Clear Geometric Prompts
-              </button>
+              )}
             </div>
           )}
         </section>
@@ -764,6 +943,38 @@ export function InspectorPanel() {
                   {activeRun.modelId}
                 </span>
               </div>
+              {activeRun.promptReasoningModelId && (
+                <div className="flex items-center justify-between">
+                  <span style={{ color: 'var(--text-muted)' }}>Prompt Enhancer</span>
+                  <span className="font-mono text-[10px]" style={{ color: 'var(--accent-sky)' }}>
+                    {activeRun.promptReasoningModelId}
+                    {activeRun.promptReasoningCostUsd !== undefined
+                      ? ` (${formatUsd(activeRun.promptReasoningCostUsd)})`
+                      : ''}
+                  </span>
+                </div>
+              )}
+              {(activeRun.refinedPrompt ??
+                (isRunning && activeRun.id === activeRunId ? activeRefinedPrompt : null)) && (
+                <div
+                  className="pt-1.5 border-t space-y-1"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                    Refined Prompt
+                  </div>
+                  <p
+                    className="text-[10px] leading-relaxed whitespace-pre-wrap break-words max-h-28 overflow-y-auto rounded p-1.5 border"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    {activeRun.refinedPrompt ?? activeRefinedPrompt}
+                  </p>
+                </div>
+              )}
               {activeRun.durationMs !== undefined && (
                 <div className="flex items-center justify-between">
                   <span style={{ color: 'var(--text-muted)' }}>Elapsed</span>
@@ -773,8 +984,8 @@ export function InspectorPanel() {
                 </div>
               )}
               <div className="flex items-center justify-between">
-                <span style={{ color: 'var(--text-muted)' }}>Cost</span>
-                <span className="font-mono tabular-nums font-semibold" style={{ color: 'var(--status-success)' }}>
+                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Cost</span>
+                <span className="text-sm font-mono tabular-nums font-bold" style={{ color: 'var(--status-success)' }}>
                   {formatUsd(activeRun.costUsd)}
                 </span>
               </div>

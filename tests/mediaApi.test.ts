@@ -1,0 +1,185 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MetaHttpClient } from '../src/main/api/httpClient'
+import { createVideoJob, editImages, generateImages } from '../src/main/api/mediaApi'
+import type { AssetRef } from '../src/shared/types'
+
+describe('createVideoJob', () => {
+  const tempDirs: string[] = []
+
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('sends valid JSON with duration and ratio (omitting resolution/aspect_ratio)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'vid-1', status: 'queued' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    const res = await createVideoJob(client, {
+      modelId: 'muse-video-2.0',
+      prompt: 'A drone shot over snowy mountains at sunrise',
+      params: { durationSeconds: 8, aspectRatio: '16:9', resolution: '720p' }
+    })
+
+    expect(res.id).toBe('vid-1')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = new Headers(init.headers)
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(typeof init.body).toBe('string')
+    const parsed = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(parsed).toEqual({
+      model: 'muse-video-2.0',
+      prompt: 'A drone shot over snowy mountains at sunrise',
+      duration: 8,
+      ratio: '16:9'
+    })
+    expect(parsed.resolution).toBeUndefined()
+    expect(parsed.aspect_ratio).toBeUndefined()
+  })
+
+  it('sends application/json (not multipart FormData) when input assets are attached', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'muse-video-test-'))
+    tempDirs.push(dir)
+    const imgPath = join(dir, 'frame.png')
+    await writeFile(imgPath, Buffer.from('fake-png-bytes'))
+
+    const asset: AssetRef = {
+      id: 'asset-1',
+      projectId: 'proj-1',
+      kind: 'reference',
+      modality: 'image',
+      filename: 'frame.png',
+      relativePath: 'references/frame.png',
+      mimeType: 'image/png',
+      sizeBytes: 14,
+      sha256: 'abc',
+      createdAt: '2026-12-24T00:00:00.000Z',
+      url: 'muse-asset://proj-1/asset-1'
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'vid-2', status: 'queued' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    await createVideoJob(client, {
+      modelId: 'muse-video-2.0',
+      prompt: 'Animate @frame.png gently',
+      params: { durationSeconds: 5, aspectRatio: '16:9' },
+      inputAssets: [{ asset, absolutePath: imgPath }]
+    })
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = new Headers(init.headers)
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(init.body instanceof FormData).toBe(false)
+    const parsed = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(parsed.reference_images).toEqual([
+      { image_url: `data:image/png;base64,${Buffer.from('fake-png-bytes').toString('base64')}` }
+    ])
+    expect(parsed.input_reference).toBeUndefined()
+    expect(parsed.ratio).toBe('16:9')
+  })
+
+  it('editImages sends JSON images[] with image_url data URLs (not FormData)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'muse-image-test-'))
+    tempDirs.push(dir)
+    const imgPath = join(dir, 'cat.png')
+    await writeFile(imgPath, Buffer.from('fake-cat-png'))
+
+    const asset: AssetRef = {
+      id: 'asset-img-1',
+      projectId: 'proj-1',
+      kind: 'reference',
+      modality: 'image',
+      filename: 'cat.png',
+      relativePath: 'references/cat.png',
+      mimeType: 'image/png',
+      sizeBytes: 12,
+      sha256: 'def',
+      createdAt: '2026-12-24T00:00:00.000Z',
+      url: 'muse-asset://proj-1/asset-img-1'
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ data: [{ b64_json: Buffer.from('out').toString('base64') }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    const res = await editImages(client, {
+      modelId: 'muse-image-2.0',
+      prompt: 'Put @Image1 on a sunlit beach',
+      inputImages: [{ asset, absolutePath: imgPath }]
+    })
+
+    expect(res.endpoint).toBe('/v1/images/edits')
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = new Headers(init.headers)
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(init.body instanceof FormData).toBe(false)
+    const parsed = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(parsed.images).toEqual([
+      { image_url: `data:image/png;base64,${Buffer.from('fake-cat-png').toString('base64')}` }
+    ])
+  })
+
+  it('generateImages sends JSON payload and parses b64_json output', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [{ b64_json: Buffer.from('gen-img').toString('base64'), revised_prompt: 'refined' }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    const res = await generateImages(client, {
+      modelId: 'muse-image-2.0',
+      prompt: 'A neon skyline',
+      params: { size: '1280x720', aspectRatio: '16:9', count: 1, quality: 'high' }
+    })
+
+    expect(res.endpoint).toBe('/v1/images/generations')
+    expect(res.images).toHaveLength(1)
+    expect(res.images[0].revisedPrompt).toBe('refined')
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({
+      model: 'muse-image-2.0',
+      prompt: 'A neon skyline',
+      response_format: 'b64_json',
+      size: '1280x720',
+      aspect_ratio: '16:9',
+      n: 1,
+      quality: 'high'
+    })
+  })
+})

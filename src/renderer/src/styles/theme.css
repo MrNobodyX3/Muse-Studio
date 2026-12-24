@@ -95,7 +95,82 @@
   --scrollbar-thumb-hover: #9AA6B2;
 }
 
+/* Studio-specific color coding (Reasoning = Blue, Image = Violet, Video = Amber, Voice = Emerald, Segment = Cyan) */
+[data-studio="reasoning"] {
+  --accent-primary: #0064E0;
+  --accent-primary-hover: #0467DF;
+  --accent-sky: #3B9EFF;
+  --accent-soft: rgba(0, 100, 224, 0.16);
+  --accent-border: rgba(59, 158, 255, 0.4);
+}
+[data-theme="light"] [data-studio="reasoning"] {
+  --accent-sky: #0058C9;
+  --accent-soft: rgba(0, 100, 224, 0.1);
+  --accent-border: rgba(0, 100, 224, 0.32);
+}
+
+[data-studio="image"] {
+  --accent-primary: #7C3AED;
+  --accent-primary-hover: #6D28D9;
+  --accent-sky: #A78BFA;
+  --accent-soft: rgba(124, 58, 237, 0.18);
+  --accent-border: rgba(167, 139, 250, 0.42);
+}
+[data-theme="light"] [data-studio="image"] {
+  --accent-sky: #6D28D9;
+  --accent-soft: rgba(124, 58, 237, 0.1);
+  --accent-border: rgba(124, 58, 237, 0.32);
+}
+
+[data-studio="video"] {
+  --accent-primary: #D97706;
+  --accent-primary-hover: #B45309;
+  --accent-sky: #FBBF24;
+  --accent-soft: rgba(217, 119, 6, 0.18);
+  --accent-border: rgba(251, 191, 36, 0.42);
+}
+[data-theme="light"] [data-studio="video"] {
+  --accent-sky: #B45309;
+  --accent-soft: rgba(217, 119, 6, 0.1);
+  --accent-border: rgba(217, 119, 6, 0.35);
+}
+
+[data-studio="voice"] {
+  --accent-primary: #059669;
+  --accent-primary-hover: #047857;
+  --accent-sky: #34D399;
+  --accent-soft: rgba(5, 150, 105, 0.18);
+  --accent-border: rgba(52, 211, 153, 0.42);
+}
+[data-theme="light"] [data-studio="voice"] {
+  --accent-sky: #047857;
+  --accent-soft: rgba(5, 150, 105, 0.1);
+  --accent-border: rgba(5, 150, 105, 0.34);
+}
+
+[data-studio="segment"] {
+  --accent-primary: #0891B2;
+  --accent-primary-hover: #0E7490;
+  --accent-sky: #22D3EE;
+  --accent-soft: rgba(8, 145, 178, 0.18);
+  --accent-border: rgba(34, 211, 238, 0.42);
+}
+[data-theme="light"] [data-studio="segment"] {
+  --accent-sky: #0E7490;
+  --accent-soft: rgba(8, 145, 178, 0.1);
+  --accent-border: rgba(8, 145, 178, 0.34);
+}
+
 @layer base {
+  html {
+    font-size: 17px;
+  }
+
+  input[type="range"],
+  input[type="checkbox"] {
+    accent-color: var(--accent-primary);
+  }
+
   html,
   body,
   #root {
@@ -185,8 +260,8 @@
 /* Markdown prose polish for ReasoningStudio */
 .muse-markdown {
   color: var(--text-primary);
-  font-size: 0.9rem;
-  line-height: 1.62;
+  font-size: 0.95rem;
+  line-height: 1.65;
 }
 
 .muse-markdown p {

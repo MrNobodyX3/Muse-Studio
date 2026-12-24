@@ -167,21 +167,26 @@ export async function runSegmentation(
     ...(options.prompt?.trim() ? [options.prompt.trim()] : [])
   ].filter(Boolean)
 
-  const promptDescriptor: Record<string, unknown> = {
-    text_prompts: textPrompts,
-    ...(params.points && params.points.length > 0 ? { points: params.points } : {}),
-    ...(params.boxes && params.boxes.length > 0 ? { boxes: params.boxes } : {}),
-    ...(params.frameCount !== undefined ? { frame_count: params.frameCount } : {})
-  }
+  const hasGeometricPrompts =
+    Boolean(params.points && params.points.length > 0) ||
+    Boolean(params.boxes && params.boxes.length > 0)
+
+  const inputText = hasGeometricPrompts
+    ? JSON.stringify({
+        text_prompts: textPrompts,
+        ...(params.points && params.points.length > 0 ? { points: params.points } : {}),
+        ...(params.boxes && params.boxes.length > 0 ? { boxes: params.boxes } : {}),
+        ...(params.frameCount !== undefined ? { frame_count: params.frameCount } : {})
+      })
+    : (textPrompts[0] ?? '')
 
   const contentParts: Array<Record<string, unknown>> = [
+    ...(inputText
+      ? [{ type: 'input_text', text: inputText }]
+      : []),
     asset.modality === 'image'
       ? { type: 'input_image', image_url: dataUri }
-      : { type: 'input_file', filename: asset.filename, file_data: dataUri },
-    {
-      type: 'input_text',
-      text: JSON.stringify(promptDescriptor)
-    }
+      : { type: 'input_file', filename: asset.filename, file_data: dataUri }
   ]
 
   const response = await client.requestJson<Record<string, unknown>>('/responses', {

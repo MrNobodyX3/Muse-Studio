@@ -2,7 +2,9 @@ import { create } from 'zustand'
 import {
   BUILTIN_MODEL_CATALOG,
   DEFAULT_MODEL_BY_STUDIO,
-  DEFAULT_SUBFOLDER_BY_STUDIO
+  DEFAULT_SUBFOLDER_BY_STUDIO,
+  clampRunRequestParamsForModel,
+  getBuiltinModel
 } from '@shared/modelCatalog'
 import type {
   ApiKeyStatus,
@@ -80,6 +82,7 @@ export interface AppStoreState {
   assets: AssetRef[]
   subfolders: string[]
   activeSubfolder: string
+  subfolderManuallyOverridden: boolean
   selectedAssetId: string | null
   isLoadingAssets: boolean
 
@@ -87,6 +90,8 @@ export interface AppStoreState {
   activeStudio: StudioMode
   prompt: string
   attachedInputs: AssetRef[]
+  promptWithReasoningEnabled: boolean
+  promptReasoningModelId: string
 
   // Models
   models: ModelInfo[]
@@ -106,6 +111,7 @@ export interface AppStoreState {
   activeRunId: string | null
   activeStreamText: string
   activeStreamReasoning: string
+  activeRefinedPrompt: string | null
   isRunning: boolean
   realtimeSessionId: string | null
   realtimeState: 'idle' | 'connecting' | 'connected' | 'stopping' | 'error'
@@ -166,11 +172,13 @@ export interface AppStoreState {
   deleteAsset: (assetId: string) => Promise<boolean>
   readAssetText: (assetId: string) => Promise<string | null>
   setSelectedAssetId: (assetId: string | null) => void
-  setActiveSubfolder: (subfolder: string) => void
+  setActiveSubfolder: (subfolder: string, isManual?: boolean) => void
 
   // Actions: Studios, Composer & Output-to-Input Chaining
   setActiveStudio: (studio: StudioMode) => void
   setPrompt: (prompt: string) => void
+  setPromptWithReasoningEnabled: (enabled: boolean) => void
+  setPromptReasoningModelId: (modelId: string) => void
   attachInput: (asset: AssetRef, switchToStudio?: StudioMode) => void
   detachInput: (assetId: string) => void
   clearAttachedInputs: () => void
@@ -214,6 +222,45 @@ export interface AppStoreState {
   // Actions: App Updates
   checkForUpdates: () => Promise<UpdateStatus | null>
   installUpdate: () => Promise<void>
+}
+
+function sanitizeSelectedModels(
+  selected: Record<StudioMode, string>,
+  models: ModelInfo[]
+): Record<StudioMode, string> {
+  const next = { ...selected }
+  for (const studio of Object.keys(DEFAULT_MODEL_BY_STUDIO) as StudioMode[]) {
+    const candidateId = next[studio]
+    const candidate = models.find((m) => m.id === candidateId) ?? getBuiltinModel(candidateId)
+    if (!candidate || (candidate.studioMode ?? 'reasoning') !== studio) {
+      const firstValid = models.find(
+        (m) => m.availableInApi !== false && (m.studioMode ?? 'reasoning') === studio
+      )
+      next[studio] = firstValid?.id ?? DEFAULT_MODEL_BY_STUDIO[studio]
+    }
+  }
+  return next
+}
+
+function extractMentionedAssets(
+  text: string,
+  projectAssets: AssetRef[],
+  existingAttached: AssetRef[]
+): AssetRef[] {
+  if (!text.includes('@') || projectAssets.length === 0) return []
+  const matched: AssetRef[] = []
+  const seenFilenames = new Set(existingAttached.map((a) => a.filename.toLowerCase()))
+  for (const asset of projectAssets) {
+    const key = asset.filename.toLowerCase()
+    if (seenFilenames.has(key)) continue
+    const escaped = asset.filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const regex = new RegExp(`(?:^|\\s)@${escaped}(?=\\s|$|[.,!?;:)\\]}])`, 'i')
+    if (regex.test(text)) {
+      seenFilenames.add(key)
+      matched.push(asset)
+    }
+  }
+  return matched
 }
 
 function getCurrentLocalMonthKey(): string {
@@ -305,12 +352,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   assets: [],
   subfolders: Object.values(DEFAULT_SUBFOLDER_BY_STUDIO),
   activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO.reasoning,
+  subfolderManuallyOverridden: false,
   selectedAssetId: null,
   isLoadingAssets: false,
 
   activeStudio: 'reasoning',
   prompt: '',
   attachedInputs: [],
+  promptWithReasoningEnabled: false,
+  promptReasoningModelId: DEFAULT_MODEL_BY_STUDIO.reasoning,
 
   models: BUILTIN_MODEL_CATALOG,
   selectedModelByStudio: { ...DEFAULT_MODEL_BY_STUDIO },
@@ -351,6 +401,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   activeRunId: null,
   activeStreamText: '',
   activeStreamReasoning: '',
+  activeRefinedPrompt: null,
   isRunning: false,
   realtimeSessionId: null,
   realtimeState: 'idle',
@@ -435,6 +486,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const recentProjects = recentRes.ok ? recentRes.data : []
       const workspaceState = workspaceRes.ok ? workspaceRes.data : null
 
+      const loadedModels =
+        modelsRes.ok && modelsRes.data.length > 0 ? modelsRes.data : BUILTIN_MODEL_CATALOG
+      const sanitizedModels = sanitizeSelectedModels(
+        {
+          ...get().selectedModelByStudio,
+          reasoning: defaultModelId
+        },
+        loadedModels
+      )
+      if (settingsRes.ok && sanitizedModels.reasoning !== defaultModelId && window.muse) {
+        void window.muse.settings.update({ defaultModelId: sanitizedModels.reasoning })
+      }
+
       set((prev) => ({
         theme: nextTheme,
         sidebarCollapsed,
@@ -444,12 +508,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         workspaceRootPath: workspaceState?.workspaceRootPath ?? null,
         workspaceExists: workspaceState?.workspaceExists ?? false,
         workspaceProjects: workspaceState?.projects ?? [],
-        models: modelsRes.ok && modelsRes.data.length > 0 ? modelsRes.data : BUILTIN_MODEL_CATALOG,
+        models: loadedModels,
         updateStatus: updateRes.ok ? updateRes.data : prev.updateStatus,
-        selectedModelByStudio: {
-          ...prev.selectedModelByStudio,
-          reasoning: defaultModelId
-        }
+        selectedModelByStudio: sanitizedModels
       }))
 
       // Attempt to reopen last active project if it still exists
@@ -1045,16 +1106,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setSelectedAssetId: (assetId) => set({ selectedAssetId: assetId }),
 
-  setActiveSubfolder: (subfolder) => set({ activeSubfolder: subfolder }),
+  setActiveSubfolder: (subfolder, isManual = true) =>
+    set({ activeSubfolder: subfolder, subfolderManuallyOverridden: isManual }),
 
   setActiveStudio: (studio) => {
+    const s = get()
+    const sanitized = sanitizeSelectedModels(s.selectedModelByStudio, s.models)
     set({
       activeStudio: studio,
-      activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO[studio]
+      selectedModelByStudio: sanitized,
+      activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO[studio],
+      subfolderManuallyOverridden: false
     })
   },
 
   setPrompt: (prompt) => set({ prompt }),
+
+  setPromptWithReasoningEnabled: (enabled) => set({ promptWithReasoningEnabled: enabled }),
+
+  setPromptReasoningModelId: (modelId) => set({ promptReasoningModelId: modelId }),
 
   attachInput: (asset, switchToStudio) => {
     set((s) => {
@@ -1085,7 +1155,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (!window.muse) return
     const res = await window.muse.models.list()
     if (res.ok && res.data.length > 0) {
-      set({ models: res.data })
+      set((s) => ({
+        models: res.data,
+        selectedModelByStudio: sanitizeSelectedModels(s.selectedModelByStudio, res.data)
+      }))
     }
   },
 
@@ -1095,7 +1168,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     try {
       const res = await window.muse.models.sync()
       if (res.ok) {
-        set({ models: res.data })
+        set((s) => ({
+          models: res.data,
+          selectedModelByStudio: sanitizeSelectedModels(s.selectedModelByStudio, res.data)
+        }))
         get().pushToast('success', `Synced ${res.data.length} models from Meta API.`)
       } else {
         get().pushToast('error', res.error.message)
@@ -1114,14 +1190,49 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setSelectedModel: (studio, modelId) => {
-    set((s) => ({
-      selectedModelByStudio: {
-        ...s.selectedModelByStudio,
-        [studio]: modelId
+    set((s) => {
+      const candidate = s.models.find((m) => m.id === modelId) ?? getBuiltinModel(modelId)
+      const safeModelId =
+        candidate && (candidate.studioMode ?? 'reasoning') === studio
+          ? modelId
+          : DEFAULT_MODEL_BY_STUDIO[studio]
+      const model = s.models.find((m) => m.id === safeModelId) ?? getBuiltinModel(safeModelId)
+      const targetMode = studio
+      const clamped = model
+        ? clampRunRequestParamsForModel(
+            {
+              projectId: s.activeProject?.id ?? '',
+              studioMode: targetMode,
+              modelId: safeModelId,
+              prompt: '',
+              inputAssetIds: [],
+              reasoning: targetMode === 'reasoning' ? s.reasoningParams : undefined,
+              image: targetMode === 'image' ? s.imageParams : undefined,
+              video: targetMode === 'video' ? s.videoParams : undefined,
+              voice: targetMode === 'voice' ? s.voiceParams : undefined,
+              segment: targetMode === 'segment' ? s.segmentParams : undefined
+            },
+            model
+          )
+        : null
+
+      return {
+        selectedModelByStudio: {
+          ...s.selectedModelByStudio,
+          [studio]: safeModelId
+        },
+        activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO[targetMode],
+        subfolderManuallyOverridden: false,
+        ...(clamped?.reasoning ? { reasoningParams: clamped.reasoning } : {}),
+        ...(clamped?.image ? { imageParams: clamped.image } : {}),
+        ...(clamped?.video ? { videoParams: clamped.video } : {}),
+        ...(clamped?.voice ? { voiceParams: clamped.voice } : {}),
+        ...(clamped?.segment ? { segmentParams: clamped.segment } : {})
       }
-    }))
+    })
     if (studio === 'reasoning' && window.muse) {
-      void window.muse.settings.update({ defaultModelId: modelId })
+      const state = get()
+      void window.muse.settings.update({ defaultModelId: state.selectedModelByStudio.reasoning })
     }
   },
 
@@ -1166,28 +1277,61 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const studioMode = overrides?.studioMode ?? state.activeStudio
     const modelId = overrides?.modelId ?? state.selectedModelByStudio[studioMode]
     const prompt = overrides?.prompt ?? state.prompt
-    const inputAssetIds = overrides?.inputAssetIds ?? state.attachedInputs.map((a) => a.id)
+
+    let resolvedAttachedInputs = state.attachedInputs
+    if (overrides?.inputAssetIds === undefined) {
+      const mentioned = extractMentionedAssets(prompt, state.assets, resolvedAttachedInputs)
+      if (mentioned.length > 0) {
+        resolvedAttachedInputs = [...resolvedAttachedInputs, ...mentioned]
+        set({ attachedInputs: resolvedAttachedInputs })
+      }
+    }
+
+    const inputAssetIds = overrides?.inputAssetIds ?? resolvedAttachedInputs.map((a) => a.id)
+    const targetModel = state.models.find((m) => m.id === modelId) ?? getBuiltinModel(modelId)
+    const effectiveStudioMode = studioMode
     const outputSubfolder =
-      overrides?.outputSubfolder ?? state.activeSubfolder ?? DEFAULT_SUBFOLDER_BY_STUDIO[studioMode]
+      overrides?.outputSubfolder ??
+      (state.subfolderManuallyOverridden && state.activeSubfolder
+        ? state.activeSubfolder
+        : DEFAULT_SUBFOLDER_BY_STUDIO[effectiveStudioMode])
+    const isPromptRefinable =
+      effectiveStudioMode !== 'reasoning' &&
+      effectiveStudioMode !== 'voice' &&
+      targetModel?.capability !== 'reasoning'
+    const fallbackReasoningModelId =
+      state.models.find((m) => m.capability === 'reasoning' && m.availableInApi !== false)?.id ??
+      DEFAULT_MODEL_BY_STUDIO.reasoning
+    const reasoningModelId = state.promptReasoningModelId || fallbackReasoningModelId
+    const promptWithReasoning =
+      overrides?.promptWithReasoning !== undefined
+        ? overrides.promptWithReasoning
+        : isPromptRefinable && state.promptWithReasoningEnabled
+          ? { enabled: true, modelId: reasoningModelId }
+          : undefined
 
     const request: RunRequest = {
       projectId: project.id,
-      studioMode,
+      studioMode: effectiveStudioMode,
       modelId,
       prompt,
       inputAssetIds,
       outputSubfolder,
-      reasoning: studioMode === 'reasoning' ? overrides?.reasoning ?? state.reasoningParams : undefined,
-      image: studioMode === 'image' ? overrides?.image ?? state.imageParams : undefined,
-      video: studioMode === 'video' ? overrides?.video ?? state.videoParams : undefined,
-      voice: studioMode === 'voice' ? overrides?.voice ?? state.voiceParams : undefined,
-      segment: studioMode === 'segment' ? overrides?.segment ?? state.segmentParams : undefined
+      promptWithReasoning,
+      reasoning:
+        effectiveStudioMode === 'reasoning' ? overrides?.reasoning ?? state.reasoningParams : undefined,
+      image: effectiveStudioMode === 'image' ? overrides?.image ?? state.imageParams : undefined,
+      video: effectiveStudioMode === 'video' ? overrides?.video ?? state.videoParams : undefined,
+      voice: effectiveStudioMode === 'voice' ? overrides?.voice ?? state.voiceParams : undefined,
+      segment:
+        effectiveStudioMode === 'segment' ? overrides?.segment ?? state.segmentParams : undefined
     }
 
     set({
       isRunning: true,
       activeStreamText: '',
-      activeStreamReasoning: ''
+      activeStreamReasoning: '',
+      activeRefinedPrompt: null
     })
 
     const res = await window.muse.runs.execute(request)
@@ -1259,7 +1403,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       mode,
       language: state.voiceParams.language,
       delegatedModelId: state.voiceParams.delegatedModelId,
-      outputSubfolder: state.activeSubfolder || DEFAULT_SUBFOLDER_BY_STUDIO.voice,
+      outputSubfolder:
+        state.subfolderManuallyOverridden && state.activeSubfolder
+          ? state.activeSubfolder
+          : DEFAULT_SUBFOLDER_BY_STUDIO.voice,
       sampleRate: state.voiceParams.sampleRate
     })
 
@@ -1308,6 +1455,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => {
       let nextStreamText = s.activeStreamText
       let nextStreamReasoning = s.activeStreamReasoning
+      let nextRefinedPrompt = s.activeRefinedPrompt
       let nextIsRunning = s.isRunning
       let nextActiveRunId = s.activeRunId
       let nextRuns = s.runs
@@ -1322,6 +1470,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       } else if (event.type === 'reasoning_delta' && event.reasoningDelta) {
         nextActiveRunId = event.runId
         nextStreamReasoning += event.reasoningDelta
+      } else if (event.type === 'prompt_refined') {
+        nextActiveRunId = event.runId
+        if (event.refinedPrompt !== undefined) {
+          nextRefinedPrompt = event.refinedPrompt
+        }
+        nextRuns = s.runs.map((r) =>
+          r.id === event.runId
+            ? {
+                ...r,
+                refinedPrompt: event.refinedPrompt ?? r.refinedPrompt,
+                promptReasoningModelId: event.promptReasoningModelId ?? r.promptReasoningModelId,
+                promptReasoningUsage: event.promptReasoningUsage ?? r.promptReasoningUsage,
+                promptReasoningCostUsd: event.promptReasoningCostUsd ?? r.promptReasoningCostUsd,
+                updatedAt: event.timestamp
+              }
+            : r
+        )
       } else if (event.type === 'output_asset' && event.asset) {
         if (!s.assets.some((a) => a.id === event.asset!.id)) {
           nextAssets = [event.asset, ...s.assets]
@@ -1390,6 +1555,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         activeRunId: nextActiveRunId,
         activeStreamText: nextStreamText,
         activeStreamReasoning: nextStreamReasoning,
+        activeRefinedPrompt: nextRefinedPrompt,
         isRunning: nextIsRunning,
         runs: nextRuns,
         assets: nextAssets,
