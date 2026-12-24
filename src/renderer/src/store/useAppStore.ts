@@ -41,6 +41,29 @@ export interface RealtimeTranscriptLine {
   timestamp: string
 }
 
+export function resolveOutputName(template: string, iteration: number): string {
+  const trimmed = template.trim()
+  if (!trimmed) return ''
+  if (trimmed.includes('{iteration_count}')) {
+    return trimmed.replace(/\{iteration_count\}/g, String(iteration))
+  }
+  return `${trimmed}-${iteration}`
+}
+
+export type FeedLayout = 'list' | 'gallery' | 'mosaic'
+
+function loadInitialFeedLayout(): FeedLayout {
+  try {
+    const saved = localStorage.getItem('muse:feedLayout')
+    if (saved === 'list' || saved === 'gallery' || saved === 'mosaic') {
+      return saved
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'gallery'
+}
+
 export interface StudioToast {
   id: string
   kind: 'info' | 'success' | 'warning' | 'error'
@@ -67,6 +90,7 @@ export interface AppStoreState {
   apiKeyModalOpen: boolean
   usageDrawerOpen: boolean
   projectSwitcherOpen: boolean
+  feedLayout: FeedLayout
 
   // Workspace & Projects
   workspaceRootPath: string | null
@@ -92,6 +116,8 @@ export interface AppStoreState {
   attachedInputs: AssetRef[]
   promptWithReasoningEnabled: boolean
   promptReasoningModelId: string
+  outputNameTemplate: string
+  outputIterationCount: number
 
   // Models
   models: ModelInfo[]
@@ -141,6 +167,7 @@ export interface AppStoreState {
   setApiKeyModalOpen: (open: boolean) => void
   setUsageDrawerOpen: (open: boolean) => void
   setProjectSwitcherOpen: (open: boolean) => void
+  setFeedLayout: (layout: FeedLayout) => void
 
   // Actions: Auth (write-only)
   refreshKeyStatus: () => Promise<void>
@@ -169,6 +196,7 @@ export interface AppStoreState {
   promoteOutputToReference: (assetId: string) => Promise<AssetRef | null>
   createSubfolder: (subfolder: string) => Promise<string[]>
   revealAsset: (assetId: string) => Promise<void>
+  renameAsset: (assetId: string, newName: string) => Promise<AssetRef | null>
   deleteAsset: (assetId: string) => Promise<boolean>
   readAssetText: (assetId: string) => Promise<string | null>
   setSelectedAssetId: (assetId: string | null) => void
@@ -179,6 +207,9 @@ export interface AppStoreState {
   setPrompt: (prompt: string) => void
   setPromptWithReasoningEnabled: (enabled: boolean) => void
   setPromptReasoningModelId: (modelId: string) => void
+  setOutputNameTemplate: (template: string) => void
+  setOutputIterationCount: (count: number) => void
+  resetOutputIterationCount: () => void
   attachInput: (asset: AssetRef, switchToStudio?: StudioMode) => void
   detachInput: (assetId: string) => void
   clearAttachedInputs: () => void
@@ -339,6 +370,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   apiKeyModalOpen: false,
   usageDrawerOpen: false,
   projectSwitcherOpen: false,
+  feedLayout: loadInitialFeedLayout(),
 
   workspaceRootPath: null,
   workspaceExists: false,
@@ -361,6 +393,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   attachedInputs: [],
   promptWithReasoningEnabled: false,
   promptReasoningModelId: DEFAULT_MODEL_BY_STUDIO.reasoning,
+  outputNameTemplate: '',
+  outputIterationCount: 1,
 
   models: BUILTIN_MODEL_CATALOG,
   selectedModelByStudio: { ...DEFAULT_MODEL_BY_STUDIO },
@@ -662,6 +696,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (open) {
       void get().refreshProjects()
     }
+  },
+
+  setFeedLayout: (layout) => {
+    try {
+      localStorage.setItem('muse:feedLayout', layout)
+    } catch {
+      // ignore storage errors
+    }
+    set({ feedLayout: layout })
   },
 
   refreshKeyStatus: async () => {
@@ -1080,6 +1123,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     await window.muse.assets.reveal({ projectId: pid, assetId })
   },
 
+  renameAsset: async (assetId, newName) => {
+    const pid = get().activeProject?.id
+    const trimmed = newName.trim()
+    if (!pid || !trimmed || !window.muse) return null
+    const res = await window.muse.assets.renameAsset({
+      projectId: pid,
+      assetId,
+      newName: trimmed
+    })
+    if (res.ok) {
+      const updated = res.data
+      set((s) => ({
+        assets: s.assets.map((a) => (a.id === updated.id ? updated : a)),
+        attachedInputs: s.attachedInputs.map((a) => (a.id === updated.id ? updated : a))
+      }))
+      get().pushToast('success', `Renamed to "${updated.filename}".`)
+      return updated
+    }
+    get().pushToast('error', res.error.message)
+    return null
+  },
+
   deleteAsset: async (assetId) => {
     const pid = get().activeProject?.id
     if (!pid || !window.muse) return false
@@ -1125,6 +1190,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setPromptWithReasoningEnabled: (enabled) => set({ promptWithReasoningEnabled: enabled }),
 
   setPromptReasoningModelId: (modelId) => set({ promptReasoningModelId: modelId }),
+
+  setOutputNameTemplate: (template) => set({ outputNameTemplate: template }),
+
+  setOutputIterationCount: (count) =>
+    set({ outputIterationCount: Math.max(1, Math.floor(count) || 1) }),
+
+  resetOutputIterationCount: () => set({ outputIterationCount: 1 }),
 
   attachInput: (asset, switchToStudio) => {
     set((s) => {
@@ -1310,6 +1382,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           ? { enabled: true, modelId: reasoningModelId }
           : undefined
 
+    const usedTemplateOutputName =
+      overrides?.outputName === undefined && state.outputNameTemplate.trim().length > 0
+    const outputName =
+      overrides?.outputName !== undefined
+        ? overrides.outputName
+        : usedTemplateOutputName
+          ? resolveOutputName(state.outputNameTemplate, state.outputIterationCount)
+          : undefined
+
     const request: RunRequest = {
       projectId: project.id,
       studioMode: effectiveStudioMode,
@@ -1317,6 +1398,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       prompt,
       inputAssetIds,
       outputSubfolder,
+      outputName,
       promptWithReasoning,
       reasoning:
         effectiveStudioMode === 'reasoning' ? overrides?.reasoning ?? state.reasoningParams : undefined,
@@ -1327,12 +1409,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         effectiveStudioMode === 'segment' ? overrides?.segment ?? state.segmentParams : undefined
     }
 
-    set({
+    set((s) => ({
       isRunning: true,
       activeStreamText: '',
       activeStreamReasoning: '',
-      activeRefinedPrompt: null
-    })
+      activeRefinedPrompt: null,
+      outputIterationCount: usedTemplateOutputName
+        ? s.outputIterationCount + 1
+        : s.outputIterationCount
+    }))
 
     const res = await window.muse.runs.execute(request)
     if (res.ok) {

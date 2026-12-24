@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import {
+  ChevronDown,
+  ChevronUp,
   Crosshair,
+  Pencil,
   Plus,
   Save,
   Scan,
@@ -18,15 +21,29 @@ export function SegmentStudio() {
   const assets = useAppStore((s) => s.assets)
   const runs = useAppStore((s) => s.runs)
   const segmentParams = useAppStore((s) => s.segmentParams)
+  const feedLayout = useAppStore((s) => s.feedLayout)
 
   const updateSegmentParams = useAppStore((s) => s.updateSegmentParams)
   const attachInput = useAppStore((s) => s.attachInput)
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
+  const renameAsset = useAppStore((s) => s.renameAsset)
 
   const [tool, setTool] = useState<DrawTool>('pos_point')
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null)
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null)
+  const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(() => new Set())
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
   const imgRef = useRef<HTMLImageElement | null>(null)
+
+  const toggleRunExpanded = (id: string) => {
+    setExpandedRunIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const sourceImage = useMemo(
     () =>
@@ -106,7 +123,7 @@ export function SegmentStudio() {
   const boxes = segmentParams.boxes ?? []
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <Scan className="w-10 h-10" style={{ color: 'var(--status-streaming)' }} />
@@ -119,7 +136,7 @@ export function SegmentStudio() {
           </p>
         </div>
       ) : (
-        <div className="max-w-4xl mx-auto space-y-5">
+        <div className={feedLayout === 'list' ? 'max-w-4xl mx-auto space-y-5' : 'space-y-5'}>
           {/* Canvas Toolbar */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-1.5">
@@ -266,6 +283,15 @@ export function SegmentStudio() {
               >
                 Segmentation Outputs ({segmentRuns.length})
               </h3>
+              <div
+                className={
+                  feedLayout === 'list'
+                    ? 'flex flex-col gap-3'
+                    : feedLayout === 'mosaic'
+                      ? 'columns-1 sm:columns-2 gap-4'
+                      : 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+                }
+              >
               {segmentRuns.map((run) => {
                 const outAssets = run.outputAssetIds
                   .map((id) => assetMap.get(id))
@@ -273,21 +299,45 @@ export function SegmentStudio() {
                 return (
                   <div
                     key={run.id}
-                    className="rounded-xl border p-4 space-y-2.5"
+                    className={`rounded-xl border p-4 space-y-2.5 ${
+                      feedLayout === 'mosaic' ? 'break-inside-avoid mb-4' : ''
+                    }`}
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)'
                     }}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                         {run.prompt || 'Geometric prompt'}
                       </span>
-                      <span className="font-mono tabular-nums" style={{ color: 'var(--status-success)' }}>
-                        {run.costUsd !== undefined ? `$${run.costUsd.toFixed(4)}` : ''}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono tabular-nums" style={{ color: 'var(--status-success)' }}>
+                          {run.costUsd !== undefined ? `$${run.costUsd.toFixed(4)}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleRunExpanded(run.id)}
+                          className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer"
+                          style={{
+                            color: expandedRunIds.has(run.id)
+                              ? 'var(--accent-sky)'
+                              : 'var(--text-secondary)',
+                            backgroundColor: expandedRunIds.has(run.id)
+                              ? 'var(--accent-soft)'
+                              : 'transparent'
+                          }}
+                        >
+                          <span>Details</span>
+                          {expandedRunIds.has(run.id) ? (
+                            <ChevronUp className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
                     </div>
-                    {run.outputText && (
+                    {expandedRunIds.has(run.id) && run.outputText && (
                       <pre
                         className="text-[11px] font-mono p-2.5 rounded-lg border max-h-48 overflow-auto whitespace-pre-wrap"
                         style={{
@@ -299,22 +349,73 @@ export function SegmentStudio() {
                         {run.outputText}
                       </pre>
                     )}
-                    {outAssets.length > 0 && (
+                    {expandedRunIds.has(run.id) && outAssets.length > 0 && (
                       <div className="flex items-center gap-2 flex-wrap">
                         {outAssets.map((out) => (
                           <div key={out.id} className="flex items-center gap-1.5">
+                            {renamingId === out.id ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    const next = renameDraft.trim()
+                                    setRenamingId(null)
+                                    if (next && next !== out.filename) {
+                                      void renameAsset(out.id, next)
+                                    }
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault()
+                                    setRenamingId(null)
+                                  }
+                                }}
+                                onBlur={() => {
+                                  const next = renameDraft.trim()
+                                  setRenamingId(null)
+                                  if (next && next !== out.filename) {
+                                    void renameAsset(out.id, next)
+                                  }
+                                }}
+                                className="w-40 text-xs font-mono px-1.5 py-0.5 rounded border outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-input)',
+                                  borderColor: 'var(--accent-border)',
+                                  color: 'var(--text-primary)'
+                                }}
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => attachInput(out)}
+                                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border cursor-pointer"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  borderColor: 'var(--accent-border)',
+                                  color: 'var(--accent-sky)'
+                                }}
+                              >
+                                <Plus className="w-3 h-3" />
+                                Use {out.filename}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => attachInput(out)}
-                              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border cursor-pointer"
+                              onClick={() => {
+                                setRenamingId(out.id)
+                                setRenameDraft(out.filename)
+                              }}
+                              className="p-1 rounded border cursor-pointer"
+                              title="Rename file"
                               style={{
-                                backgroundColor: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-border)',
-                                color: 'var(--accent-sky)'
+                                backgroundColor: 'var(--bg-elevated)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)'
                               }}
                             >
-                              <Plus className="w-3 h-3" />
-                              Use {out.filename}
+                              <Pencil className="w-3 h-3" />
                             </button>
                             <button
                               type="button"
@@ -336,6 +437,7 @@ export function SegmentStudio() {
                   </div>
                 )
               })}
+              </div>
             </div>
           )}
         </div>

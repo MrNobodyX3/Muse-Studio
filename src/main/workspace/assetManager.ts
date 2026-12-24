@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto'
 import { existsSync } from 'fs'
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'fs/promises'
 import path from 'path'
 import type { BrowserWindow } from 'electron'
 import { z } from 'zod'
@@ -110,6 +110,8 @@ export interface SaveOutputBinaryInput {
   extension: string
   data: Buffer | Uint8Array
   filenamePrefix?: string
+  /** When true, filenamePrefix is used as the exact base name (no random suffix); deduped with -2, -3. */
+  exactName?: boolean
   mimeType?: string
   modality?: Modality
   sourceRunId?: string
@@ -122,6 +124,7 @@ export interface SaveOutputTextInput {
   extension?: string
   content: string
   filenamePrefix?: string
+  exactName?: boolean
   mimeType?: string
   modality?: Modality
   sourceRunId?: string
@@ -357,7 +360,13 @@ export class AssetManager {
     const safeSubfolder = validateSubfolderName(input.subfolder ?? 'images')
     const ext = normalizeExtension(input.extension) || '.bin'
     const prefix = input.filenamePrefix ? sanitizeFileName(input.filenamePrefix, 'out') : formatFileTimestamp()
-    const filename = `${prefix}-${makeShortId()}${ext}`
+    let filename = `${prefix}-${makeShortId()}${ext}`
+    if (input.exactName && input.filenamePrefix) {
+      filename = `${prefix}${ext}`
+      for (let n = 2; existsSync(resolveSafeProjectPath(projectRoot, `outputs/${safeSubfolder}/${filename}`)); n++) {
+        filename = `${prefix}-${n}${ext}`
+      }
+    }
     const relativePath = `outputs/${safeSubfolder}/${filename}`
     const destPath = resolveSafeProjectPath(projectRoot, relativePath)
 
@@ -414,6 +423,7 @@ export class AssetManager {
       extension,
       data: buffer,
       filenamePrefix: input.filenamePrefix,
+      exactName: input.exactName,
       mimeType,
       modality: input.modality ?? inferModalityFromMime(mimeType, extension),
       sourceRunId: input.sourceRunId,
@@ -569,6 +579,54 @@ export class AssetManager {
     const electron = await import('electron')
     electron.shell.showItemInFolder(absolutePath)
     return true
+  }
+
+  async renameAsset(projectId: string, assetId: string, newName: string): Promise<AssetRef> {
+    const projectRoot = this.requireProjectRoot(projectId)
+    const indexPath = this.getAssetsIndexPath(projectRoot)
+    const { asset, absolutePath } = await this.resolveAssetAbsolutePath(projectId, assetId)
+
+    const trimmed = newName.trim()
+    if (!trimmed || /[\\/]/.test(trimmed) || trimmed.includes('..')) {
+      throw new AssetManagerError('VALIDATION_ERROR', 'Invalid file name.')
+    }
+    const originalExt = path.extname(asset.filename)
+    const givenExt = path.extname(trimmed)
+    const base = sanitizeFileName(givenExt ? trimmed.slice(0, -givenExt.length) : trimmed, '')
+    if (!base) {
+      throw new AssetManagerError('VALIDATION_ERROR', 'Invalid file name.')
+    }
+    const ext = givenExt ? normalizeExtension(givenExt) : originalExt
+    const filename = `${base}${ext}`
+
+    const newRelativePath = path.posix.join(path.posix.dirname(asset.relativePath), filename)
+    const newAbsolute = resolveSafeProjectPath(projectRoot, newRelativePath)
+    if (filename === asset.filename) return asset
+    if (existsSync(newAbsolute)) {
+      throw new AssetManagerError('CONFLICT', `A file named "${filename}" already exists.`)
+    }
+
+    await rename(absolutePath, newAbsolute)
+    let renamed: AssetRef = asset
+    const updated = await updateJsonAtomic<AssetRef[]>(
+      indexPath,
+      [],
+      (list) =>
+        list.map((item) => {
+          if (item.id !== assetId) return item
+          renamed = { ...item, filename, relativePath: newRelativePath }
+          return renamed
+        }),
+      AssetsArraySchema
+    )
+
+    this.emit({
+      projectId,
+      reason: 'refresh',
+      assets: updated.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      changedAssetId: assetId
+    })
+    return renamed
   }
 
   async deleteAsset(projectId: string, assetId: string): Promise<boolean> {

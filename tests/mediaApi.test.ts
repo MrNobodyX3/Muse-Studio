@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MetaHttpClient } from '../src/main/api/httpClient'
-import { createVideoJob, editImages, generateImages } from '../src/main/api/mediaApi'
+import { createVideoJob, editImages, generateImages, resolveImageSize } from '../src/main/api/mediaApi'
 import type { AssetRef } from '../src/shared/types'
 
 describe('createVideoJob', () => {
@@ -146,6 +146,7 @@ describe('createVideoJob', () => {
     expect(parsed.images).toEqual([
       { image_url: `data:image/png;base64,${Buffer.from('fake-cat-png').toString('base64')}` }
     ])
+    expect(parsed.aspect_ratio).toBeUndefined()
   })
 
   it('generateImages sends JSON payload and parses b64_json output', async () => {
@@ -177,9 +178,36 @@ describe('createVideoJob', () => {
       prompt: 'A neon skyline',
       response_format: 'b64_json',
       size: '1280x720',
-      aspect_ratio: '16:9',
       n: 1,
       quality: 'high'
     })
+  })
+
+  it('maps aspectRatio to size, never sends aspect_ratio, and omits quality auto', async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({ data: [{ b64_json: Buffer.from('x').toString('base64') }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    await generateImages(client, {
+      modelId: 'muse-image-2.0',
+      prompt: 'wide',
+      params: { size: '1024x1024', aspectRatio: '16:9', quality: 'auto' }
+    })
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(body.size).toBe('1344x768')
+    expect(body.aspect_ratio).toBeUndefined()
+    expect(body.quality).toBeUndefined()
+
+    expect(resolveImageSize({ aspectRatio: '9:16' })).toBe('768x1344')
+    expect(resolveImageSize({ size: '1536x1024', aspectRatio: '1:1' })).toBe('1536x1024')
   })
 })

@@ -71,6 +71,29 @@ interface ImagesApiResponse {
 
 const MAX_EDIT_IMAGES = 10
 
+const ASPECT_RATIO_TO_SIZE: Record<string, string> = {
+  '1:1': '1024x1024',
+  '3:2': '1536x1024',
+  '2:3': '1024x1536',
+  '16:9': '1344x768',
+  '9:16': '768x1344',
+  '4:3': '1152x896',
+  '3:4': '896x1152'
+}
+
+/**
+ * Meta's image endpoints accept `size` (WIDTHxHEIGHT or "auto") and reject `aspect_ratio`.
+ * Maps aspectRatio to a size unless an explicit non-default size was chosen.
+ */
+export function resolveImageSize(params: ImageParams): string | undefined {
+  const size = params.size?.trim()
+  const explicitSize = size && size !== 'auto' && size !== '1024x1024' ? size : undefined
+  if (explicitSize) return explicitSize
+  const mapped = params.aspectRatio ? ASPECT_RATIO_TO_SIZE[params.aspectRatio] : undefined
+  if (mapped) return mapped
+  return size || undefined
+}
+
 function extensionForMime(mimeType: string): string {
   const lower = mimeType.toLowerCase()
   if (lower.includes('webp')) return 'webp'
@@ -125,10 +148,10 @@ export async function generateImages(
     prompt: options.prompt,
     response_format: 'b64_json'
   }
-  if (params.size) body.size = params.size
-  if (params.aspectRatio) body.aspect_ratio = params.aspectRatio
+  const resolvedSize = resolveImageSize(params)
+  if (resolvedSize) body.size = resolvedSize
   if (params.count !== undefined) body.n = params.count
-  if (params.quality) body.quality = params.quality
+  if (params.quality && params.quality !== 'auto') body.quality = params.quality
 
   const payload = await client.requestJson<ImagesApiResponse>('/images/generations', {
     method: 'POST',
@@ -175,10 +198,10 @@ export async function editImages(
     images,
     response_format: 'b64_json'
   }
-  if (params.size) body.size = params.size
-  if (params.aspectRatio) body.aspect_ratio = params.aspectRatio
+  const resolvedSize = resolveImageSize(params)
+  if (resolvedSize) body.size = resolvedSize
   if (params.count !== undefined) body.n = params.count
-  if (params.quality) body.quality = params.quality
+  if (params.quality && params.quality !== 'auto') body.quality = params.quality
 
   const payload = await client.requestJson<ImagesApiResponse>('/images/edits', {
     method: 'POST',

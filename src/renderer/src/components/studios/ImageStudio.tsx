@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
 import {
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  Pencil,
   Plus,
   Save,
   X
@@ -17,12 +20,26 @@ export function ImageStudio() {
   const runs = useAppStore((s) => s.runs)
   const isRunning = useAppStore((s) => s.isRunning)
   const activeStudio = useAppStore((s) => s.activeStudio)
+  const feedLayout = useAppStore((s) => s.feedLayout)
 
   const attachInput = useAppStore((s) => s.attachInput)
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
   const revealAsset = useAppStore((s) => s.revealAsset)
+  const renameAsset = useAppStore((s) => s.renameAsset)
 
   const [lightboxAsset, setLightboxAsset] = useState<AssetRef | null>(null)
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const imageOutputs = useMemo(
     () =>
@@ -42,7 +59,7 @@ export function ImageStudio() {
   const generating = isRunning && activeStudio === 'image'
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <ImageIcon className="w-10 h-10" style={{ color: 'var(--accent-sky)' }} />
@@ -91,14 +108,24 @@ export function ImageStudio() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div
+              className={
+                feedLayout === 'list'
+                  ? 'flex flex-col gap-4 max-w-3xl mx-auto'
+                  : feedLayout === 'mosaic'
+                    ? 'columns-1 sm:columns-2 lg:columns-3 gap-4'
+                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+              }
+            >
               {imageOutputs.map((asset) => {
                 const run = asset.sourceRunId ? runMap.get(asset.sourceRunId) : undefined
                 const promptText = asset.metadata?.prompt ?? run?.prompt ?? ''
                 return (
                   <div
                     key={asset.id}
-                    className="group rounded-xl border overflow-hidden flex flex-col"
+                    className={`group rounded-xl border overflow-hidden flex flex-col ${
+                      feedLayout === 'mosaic' ? 'break-inside-avoid mb-4' : ''
+                    }`}
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)'
@@ -106,14 +133,26 @@ export function ImageStudio() {
                   >
                     {/* Image Canvas */}
                     <div
-                      className="relative aspect-square overflow-hidden cursor-pointer"
+                      className={`relative overflow-hidden cursor-pointer ${
+                        feedLayout === 'gallery'
+                          ? 'aspect-square'
+                          : feedLayout === 'list'
+                            ? 'flex items-center justify-center'
+                            : ''
+                      }`}
                       style={{ backgroundColor: 'var(--bg-input)' }}
                       onClick={() => setLightboxAsset(asset)}
                     >
                       <img
                         src={asset.url}
                         alt={asset.filename}
-                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                        className={
+                          feedLayout === 'gallery'
+                            ? 'w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]'
+                            : feedLayout === 'list'
+                              ? 'w-full max-h-[460px] object-contain block'
+                              : 'w-full h-auto block transition-transform duration-200 group-hover:scale-[1.02]'
+                        }
                         loading="lazy"
                       />
                       <button
@@ -140,81 +179,152 @@ export function ImageStudio() {
                       )}
                     </div>
 
-                    {/* Metadata & Actions */}
-                    <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-2">
+                    {/* Metadata & Actions (collapsed by default) */}
+                    <div className="px-3 py-2 space-y-2">
+                      <div className="flex items-center justify-between gap-1.5">
+                        {renamingId === asset.id ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                const next = renameDraft.trim()
+                                setRenamingId(null)
+                                if (next && next !== asset.filename) {
+                                  void renameAsset(asset.id, next)
+                                }
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault()
+                                setRenamingId(null)
+                              }
+                            }}
+                            onBlur={() => {
+                              const next = renameDraft.trim()
+                              setRenamingId(null)
+                              if (next && next !== asset.filename) {
+                                void renameAsset(asset.id, next)
+                              }
+                            }}
+                            className="min-w-0 flex-1 text-xs font-mono px-1.5 py-0.5 rounded border outline-none"
+                            style={{
+                              backgroundColor: 'var(--bg-input)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--text-primary)'
+                            }}
+                          />
+                        ) : (
                           <span
-                            className="text-xs font-medium truncate"
+                            className="text-xs font-medium truncate min-w-0 flex-1"
                             style={{ color: 'var(--text-primary)' }}
                             title={asset.filename}
                           >
                             {asset.filename}
                           </span>
+                        )}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            title="Rename file"
+                            onClick={() => {
+                              setRenamingId(asset.id)
+                              setRenameDraft(asset.filename)
+                            }}
+                            className="p-1 rounded hover:opacity-80 cursor-pointer"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleExpanded(asset.id)}
+                            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer"
+                            style={{
+                              color: expandedIds.has(asset.id)
+                                ? 'var(--accent-sky)'
+                                : 'var(--text-secondary)',
+                              backgroundColor: expandedIds.has(asset.id)
+                                ? 'var(--accent-soft)'
+                                : 'transparent'
+                            }}
+                            title={expandedIds.has(asset.id) ? 'Hide details' : 'Show details'}
+                          >
+                            <span>Details</span>
+                            {expandedIds.has(asset.id) ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {expandedIds.has(asset.id) && (
+                        <div className="space-y-2 pt-1.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                           {asset.subfolder && (
                             <span
-                              className="text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0"
+                              className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded"
                               style={{
                                 backgroundColor: 'var(--bg-elevated)',
                                 color: 'var(--text-muted)'
                               }}
                             >
-                              {asset.subfolder}
+                              outputs/{asset.subfolder}
                             </span>
                           )}
+                          {promptText && (
+                            <p
+                              className="text-xs leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {promptText}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => attachInput(asset)}
+                              className="flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                borderColor: 'var(--accent-border)',
+                                color: 'var(--accent-sky)'
+                              }}
+                            >
+                              <Plus className="w-3 h-3" />
+                              Use as Input
+                            </button>
+                            <button
+                              type="button"
+                              title="Save to References"
+                              onClick={() => void promoteOutputToReference(asset.id)}
+                              className="p-1.5 rounded-md border cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--bg-elevated)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)'
+                              }}
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Reveal in Folder"
+                              onClick={() => void revealAsset(asset.id)}
+                              className="p-1.5 rounded-md border cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--bg-elevated)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)'
+                              }}
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                        {promptText && (
-                          <p
-                            className="text-[11px] line-clamp-2"
-                            style={{ color: 'var(--text-secondary)' }}
-                            title={promptText}
-                          >
-                            {promptText}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => attachInput(asset)}
-                          className="flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
-                          style={{
-                            backgroundColor: 'var(--accent-soft)',
-                            borderColor: 'var(--accent-border)',
-                            color: 'var(--accent-sky)'
-                          }}
-                        >
-                          <Plus className="w-3 h-3" />
-                          Use as Input
-                        </button>
-                        <button
-                          type="button"
-                          title="Save to References"
-                          onClick={() => void promoteOutputToReference(asset.id)}
-                          className="p-1.5 rounded-md border cursor-pointer"
-                          style={{
-                            backgroundColor: 'var(--bg-elevated)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--text-secondary)'
-                          }}
-                        >
-                          <Save className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Reveal in Folder"
-                          onClick={() => void revealAsset(asset.id)}
-                          className="p-1.5 rounded-md border cursor-pointer"
-                          style={{
-                            backgroundColor: 'var(--bg-elevated)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--text-secondary)'
-                          }}
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   </div>
                 )

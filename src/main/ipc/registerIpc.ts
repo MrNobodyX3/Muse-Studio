@@ -5,6 +5,7 @@ import {
   AppSettingsPatchSchema,
   AssetsAddTextReferenceInputSchema,
   AssetsAssetInputSchema,
+  RenameAssetRequestSchema,
   AssetsCreateSubfolderInputSchema,
   AssetsImportPathsInputSchema,
   AssetsProjectInputSchema,
@@ -340,6 +341,11 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
   handle(IPC_CHANNELS.ASSETS_DELETE, (raw) => {
     const { projectId, assetId } = parseInput(AssetsAssetInputSchema, raw)
     return assetManager.deleteAsset(projectId, assetId)
+  })
+
+  handle(IPC_CHANNELS.ASSETS_RENAME, (raw) => {
+    const { projectId, assetId, newName } = parseInput(RenameAssetRequestSchema, raw)
+    return assetManager.renameAsset(projectId, assetId, newName)
   })
 
   handle(IPC_CHANNELS.ASSETS_READ_TEXT, (raw) => {

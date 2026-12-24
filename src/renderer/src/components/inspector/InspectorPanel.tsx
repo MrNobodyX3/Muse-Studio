@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Activity, RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Activity, FileSignature, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react'
 import type {
   ImageMode,
   ModelInfo,
@@ -13,7 +13,7 @@ import {
   DEFAULT_MODEL_BY_STUDIO,
   getBuiltinModel
 } from '@shared/modelCatalog'
-import { useAppStore } from '../../store/useAppStore'
+import { useAppStore, resolveOutputName } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
 
 function ParamLabel({ label, tooltip }: { label: string; tooltip: string }) {
@@ -58,9 +58,14 @@ export function InspectorPanel() {
   const activeRunId = useAppStore((s) => s.activeRunId)
   const activeRefinedPrompt = useAppStore((s) => s.activeRefinedPrompt)
   const isRunning = useAppStore((s) => s.isRunning)
+  const outputNameTemplate = useAppStore((s) => s.outputNameTemplate)
+  const outputIterationCount = useAppStore((s) => s.outputIterationCount)
 
   const syncModels = useAppStore((s) => s.syncModels)
   const setSelectedModel = useAppStore((s) => s.setSelectedModel)
+  const setOutputNameTemplate = useAppStore((s) => s.setOutputNameTemplate)
+  const setOutputIterationCount = useAppStore((s) => s.setOutputIterationCount)
+  const resetOutputIterationCount = useAppStore((s) => s.resetOutputIterationCount)
   const updateReasoningParams = useAppStore((s) => s.updateReasoningParams)
   const updateImageParams = useAppStore((s) => s.updateImageParams)
   const updateVideoParams = useAppStore((s) => s.updateVideoParams)
@@ -888,6 +893,101 @@ export function InspectorPanel() {
                   />
                 </div>
               )}
+            </div>
+          )}
+        </section>
+
+        {/* OUTPUT NAMING */}
+        <section
+          className="space-y-2.5 pt-3 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-1.5">
+            <FileSignature className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} />
+            <span
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Output Naming
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <ParamLabel
+              label="Base Name"
+              tooltip="Optional custom filename for generated outputs. Use {iteration_count} anywhere to place the step counter, or leave it out to append -1, -2, etc."
+            />
+            <input
+              type="text"
+              value={outputNameTemplate}
+              onChange={(e) => setOutputNameTemplate(e.target.value)}
+              placeholder="e.g. hero-shot or shot-{iteration_count}"
+              className="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-input)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)'
+              }}
+            />
+          </div>
+
+          <div className="flex items-end gap-2">
+            <div className="flex-1 space-y-1">
+              <ParamLabel
+                label="Iteration"
+                tooltip="Step counter automatically incremented after each run that uses a custom base name."
+              />
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={outputIterationCount}
+                onChange={(e) => setOutputIterationCount(parseInt(e.target.value, 10))}
+                className="w-full text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg border outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-input)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)'
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={resetOutputIterationCount}
+              title="Reset iteration counter to 1"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)'
+              }}
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset
+            </button>
+          </div>
+
+          {outputNameTemplate.trim().length > 0 && (
+            <div
+              className="text-xs font-mono truncate px-2.5 py-1.5 rounded-lg border"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--accent-sky)'
+              }}
+              title="Preview of next generated filename"
+            >
+              Next:{' '}
+              {resolveOutputName(outputNameTemplate, outputIterationCount)}.
+              {activeStudio === 'image'
+                ? 'png'
+                : activeStudio === 'video'
+                  ? 'mp4'
+                  : activeStudio === 'segment'
+                    ? 'json'
+                    : activeStudio === 'voice'
+                      ? 'txt'
+                      : 'md'}
             </div>
           )}
         </section>

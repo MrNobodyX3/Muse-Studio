@@ -59,6 +59,7 @@ export const IPC_CHANNELS = {
   ASSETS_CREATE_SUBFOLDER: 'assets:createSubfolder',
   ASSETS_REVEAL: 'assets:reveal',
   ASSETS_DELETE: 'assets:delete',
+  ASSETS_RENAME: 'assets:rename',
   ASSETS_READ_TEXT: 'assets:readText',
 
   // Models
@@ -153,6 +154,11 @@ export interface MuseApi {
     }): Promise<IpcResult<string[]>>
     reveal(input: { projectId: string; assetId: string }): Promise<IpcResult<boolean>>
     delete(input: { projectId: string; assetId: string }): Promise<IpcResult<boolean>>
+    renameAsset(input: {
+      projectId: string
+      assetId: string
+      newName: string
+    }): Promise<IpcResult<AssetRef>>
     readText(input: { projectId: string; assetId: string }): Promise<IpcResult<AssetTextContent>>
     getPathForFile(file: File): string
     onUpdated(listener: (event: AssetsUpdatedEvent) => void): UnsubscribeFn

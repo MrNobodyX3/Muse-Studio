@@ -46,6 +46,17 @@ export interface RunOrchestratorDependencies {
   wsBaseUrl?: string
 }
 
+/** Uses the user's outputName (exact, deduped) when provided, else the default prefix. */
+function outputNaming(
+  request: RunRequest,
+  fallbackPrefix: string,
+  suffix?: string
+): { filenamePrefix: string; exactName?: boolean } {
+  const name = request.outputName?.trim()
+  if (!name) return { filenamePrefix: fallbackPrefix }
+  return { filenamePrefix: suffix ? `${name}-${suffix}` : name, exactName: true }
+}
+
 export class RunOrchestrator {
   readonly httpClient: MetaHttpClient
   readonly realtimeManager: RealtimeVoiceManager
@@ -426,7 +437,7 @@ export class RunOrchestrator {
             subfolder: outputSubfolder,
             extension: '.md',
             content: result.text,
-            filenamePrefix: request.modelId,
+            ...outputNaming(request, request.modelId),
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
@@ -468,7 +479,7 @@ export class RunOrchestrator {
             data: img.data,
             mimeType: img.mimeType,
             modality: 'image',
-            filenamePrefix: `${request.modelId}-${i + 1}`,
+            ...outputNaming(request, `${request.modelId}-${i + 1}`),
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
@@ -521,7 +532,7 @@ export class RunOrchestrator {
           data: result.videoBuffer,
           mimeType: result.mimeType,
           modality: 'video',
-          filenamePrefix: request.modelId,
+          ...outputNaming(request, request.modelId),
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
@@ -559,7 +570,7 @@ export class RunOrchestrator {
           content: result.text,
           mimeType: 'text/plain',
           modality: 'text',
-          filenamePrefix: 'transcript',
+          ...outputNaming(request, 'transcript'),
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
@@ -577,7 +588,7 @@ export class RunOrchestrator {
             content: JSON.stringify(result.raw, null, 2),
             mimeType: 'application/json',
             modality: 'json',
-            filenamePrefix: 'transcript-segments',
+            ...outputNaming(request, 'transcript-segments', 'segments'),
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
@@ -617,7 +628,7 @@ export class RunOrchestrator {
           content: JSON.stringify(result.payload, null, 2),
           mimeType: 'application/json',
           modality: 'json',
-          filenamePrefix: 'segmentation',
+          ...outputNaming(request, 'segmentation'),
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
@@ -639,7 +650,7 @@ export class RunOrchestrator {
             data: Buffer.from(cleaned, 'base64'),
             mimeType: 'image/png',
             modality: 'mask',
-            filenamePrefix: `mask-${i + 1}`,
+            ...outputNaming(request, `mask-${i + 1}`, `mask-${i + 1}`),
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,

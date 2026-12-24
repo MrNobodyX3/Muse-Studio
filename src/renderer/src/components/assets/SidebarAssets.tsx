@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   Check,
@@ -16,6 +17,7 @@ import {
   FolderPlus,
   FolderSearch,
   Loader2,
+  Pencil,
   Plus,
   PlusCircle,
   Save,
@@ -87,6 +89,7 @@ export function SidebarAssets() {
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
   const createSubfolder = useAppStore((s) => s.createSubfolder)
   const revealAsset = useAppStore((s) => s.revealAsset)
+  const renameAsset = useAppStore((s) => s.renameAsset)
   const deleteAsset = useAppStore((s) => s.deleteAsset)
   const readAssetText = useAppStore((s) => s.readAssetText)
   const setSelectedAssetId = useAppStore((s) => s.setSelectedAssetId)
@@ -112,6 +115,14 @@ export function SidebarAssets() {
   // New subfolder inline input state
   const [showNewFolder, setShowNewFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
+
+  // Inline rename state
+  const [renamingAssetId, setRenamingAssetId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+
+  // In-app delete confirmation modal state (avoids native window.confirm focus bug on Electron)
+  const [pendingDeleteAsset, setPendingDeleteAsset] = useState<AssetRef | null>(null)
+  const [isDeletingAsset, setIsDeletingAsset] = useState(false)
 
   // Preview modal state
   const [previewAsset, setPreviewAsset] = useState<AssetRef | null>(null)
@@ -150,6 +161,18 @@ export function SidebarAssets() {
       window.setTimeout(() => newProjectInputRef.current?.focus(), 0)
     }
   }, [showNewProject])
+
+  useEffect(() => {
+    if (!pendingDeleteAsset) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDeletingAsset) {
+        e.preventDefault()
+        setPendingDeleteAsset(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pendingDeleteAsset, isDeletingAsset])
 
   const attachedIds = useMemo(
     () => new Set(attachedInputs.map((a) => a.id)),
@@ -320,26 +343,62 @@ export function SidebarAssets() {
 
         {/* Metadata */}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1">
-            <span
-              className="text-xs font-medium truncate"
-              style={{ color: 'var(--text-primary)' }}
-              title={asset.filename}
-            >
-              {asset.filename}
-            </span>
-            {isAttached && (
+          {renamingAssetId === asset.id ? (
+            <input
+              type="text"
+              autoFocus
+              value={renameDraft}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  const next = renameDraft.trim()
+                  setRenamingAssetId(null)
+                  if (next && next !== asset.filename) {
+                    void renameAsset(asset.id, next)
+                  }
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setRenamingAssetId(null)
+                }
+              }}
+              onBlur={() => {
+                const next = renameDraft.trim()
+                setRenamingAssetId(null)
+                if (next && next !== asset.filename) {
+                  void renameAsset(asset.id, next)
+                }
+              }}
+              className="w-full text-xs font-mono px-1.5 py-0.5 rounded border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-input)',
+                borderColor: 'var(--accent-border)',
+                color: 'var(--text-primary)'
+              }}
+            />
+          ) : (
+            <div className="flex items-center gap-1">
               <span
-                className="text-[9px] px-1 py-0.5 rounded font-semibold uppercase tracking-wide shrink-0"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent-sky)'
-                }}
+                className="text-xs font-medium truncate"
+                style={{ color: 'var(--text-primary)' }}
+                title={asset.filename}
               >
-                In
+                {asset.filename}
               </span>
-            )}
-          </div>
+              {isAttached && (
+                <span
+                  className="text-[9px] px-1 py-0.5 rounded font-semibold uppercase tracking-wide shrink-0"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-sky)'
+                  }}
+                >
+                  In
+                </span>
+              )}
+            </div>
+          )}
           <div
             className="text-[10px] tabular-nums flex items-center gap-1.5 truncate"
             style={{ color: 'var(--text-muted)' }}
@@ -378,6 +437,18 @@ export function SidebarAssets() {
           )}
           <button
             type="button"
+            title="Rename"
+            onClick={() => {
+              setRenamingAssetId(asset.id)
+              setRenameDraft(asset.filename)
+            }}
+            className="p-1 rounded hover:opacity-80 cursor-pointer"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Pencil className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
             title="Reveal in Folder"
             onClick={() => void revealAsset(asset.id)}
             className="p-1 rounded hover:opacity-80 cursor-pointer"
@@ -388,11 +459,7 @@ export function SidebarAssets() {
           <button
             type="button"
             title="Delete"
-            onClick={() => {
-              if (window.confirm(`Delete "${asset.filename}"?`)) {
-                void deleteAsset(asset.id)
-              }
-            }}
+            onClick={() => setPendingDeleteAsset(asset)}
             className="p-1 rounded hover:opacity-80 cursor-pointer"
             style={{ color: 'var(--status-error)' }}
           >
@@ -1186,6 +1253,87 @@ export function SidebarAssets() {
           </div>
         </div>
       )}
+      {/* Delete Confirmation Modal (in-app portal; avoids native confirm focus loss in Electron) */}
+      {pendingDeleteAsset &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)' }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !isDeletingAsset) {
+                setPendingDeleteAsset(null)
+              }
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-asset-title"
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border p-5 space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: 'var(--shadow-lg)'
+              }}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className="p-2 rounded-lg shrink-0"
+                  style={{ backgroundColor: 'var(--status-error-soft)' }}
+                >
+                  <Trash2 className="w-4 h-4" style={{ color: 'var(--status-error)' }} />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3
+                    id="delete-asset-title"
+                    className="text-sm font-semibold"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    Delete file?
+                  </h3>
+                  <p className="text-xs leading-relaxed break-all" style={{ color: 'var(--text-secondary)' }}>
+                    Permanently delete <strong style={{ color: 'var(--text-primary)' }}>{pendingDeleteAsset.filename}</strong> from this project?
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isDeletingAsset}
+                  onClick={() => setPendingDeleteAsset(null)}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingAsset}
+                  autoFocus
+                  onClick={async () => {
+                    const target = pendingDeleteAsset
+                    setIsDeletingAsset(true)
+                    try {
+                      await deleteAsset(target.id)
+                      setPendingDeleteAsset(null)
+                    } finally {
+                      setIsDeletingAsset(false)
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white cursor-pointer hover:opacity-90 disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--status-error)' }}
+                >
+                  {isDeletingAsset ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   )
 }

@@ -65,6 +65,7 @@ const api: MuseApi = {
     createSubfolder: (input) => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_CREATE_SUBFOLDER, input),
     reveal: (input) => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_REVEAL, input),
     delete: (input) => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_DELETE, input),
+    renameAsset: (input) => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_RENAME, input),
     readText: (input) => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_READ_TEXT, input),
     getPathForFile: (file) => webUtils.getPathForFile(file),
     onUpdated: (listener) => subscribe(IPC_EVENTS.ASSETS_UPDATED, listener)

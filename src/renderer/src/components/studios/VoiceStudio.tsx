@@ -42,6 +42,7 @@ export function VoiceStudio() {
   const realtimeState = useAppStore((s) => s.realtimeState)
   const realtimeTranscript = useAppStore((s) => s.realtimeTranscript)
   const monthly = useAppStore((s) => s.usageSummary.monthly)
+  const feedLayout = useAppStore((s) => s.feedLayout)
 
   const updateVoiceParams = useAppStore((s) => s.updateVoiceParams)
   const importFilesDialog = useAppStore((s) => s.importFilesDialog)
@@ -94,7 +95,7 @@ export function VoiceStudio() {
   const isBudgetBlocked = Boolean(monthly.limitExceeded)
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <AudioLines className="w-10 h-10" style={{ color: 'var(--status-warning)' }} />
@@ -182,7 +183,15 @@ export function VoiceStudio() {
               </div>
 
               {/* Transcript History */}
-              <div className="space-y-3">
+              <div
+                className={
+                  voiceRuns.length === 0 || feedLayout === 'list'
+                    ? 'space-y-3'
+                    : feedLayout === 'mosaic'
+                      ? 'columns-1 sm:columns-2 gap-4'
+                      : 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+                }
+              >
                 {voiceRuns.length === 0 ? (
                   <p className="text-xs text-center py-8" style={{ color: 'var(--text-muted)' }}>
                     No transcription runs yet.
@@ -196,7 +205,9 @@ export function VoiceStudio() {
                     return (
                       <div
                         key={run.id}
-                        className="rounded-xl border p-4 space-y-2.5"
+                        className={`rounded-xl border p-4 space-y-2.5 ${
+                          feedLayout === 'mosaic' ? 'break-inside-avoid mb-4' : ''
+                        }`}
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           borderColor: 'var(--border-subtle)'

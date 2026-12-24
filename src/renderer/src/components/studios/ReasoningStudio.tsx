@@ -81,6 +81,7 @@ export function ReasoningStudio() {
   const activeStreamText = useAppStore((s) => s.activeStreamText)
   const activeStreamReasoning = useAppStore((s) => s.activeStreamReasoning)
   const isRunning = useAppStore((s) => s.isRunning)
+  const feedLayout = useAppStore((s) => s.feedLayout)
 
   const attachInput = useAppStore((s) => s.attachInput)
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
@@ -128,7 +129,10 @@ export function ReasoningStudio() {
       .find((a): a is AssetRef => Boolean(a))
 
     return (
-      <div key={run.id} className="space-y-3">
+      <div
+        key={run.id}
+        className={`space-y-3 ${feedLayout === 'mosaic' ? 'break-inside-avoid mb-4' : ''}`}
+      >
         {/* User Prompt Bubble */}
         <div className="flex justify-end">
           <div
@@ -305,7 +309,7 @@ export function ReasoningStudio() {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-5">
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <Sparkles className="w-10 h-10" style={{ color: 'var(--accent-sky)' }} />
@@ -332,7 +336,17 @@ export function ReasoningStudio() {
           </p>
         </div>
       ) : (
-        <div className="max-w-4xl mx-auto space-y-6">{reasoningRuns.map(renderRunTurn)}</div>
+        <div
+          className={
+            feedLayout === 'list'
+              ? 'max-w-4xl mx-auto flex flex-col gap-6'
+              : feedLayout === 'mosaic'
+                ? 'columns-1 lg:columns-2 gap-4'
+                : 'grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch'
+          }
+        >
+          {reasoningRuns.map(renderRunTurn)}
+        </div>
       )}
     </div>
   )

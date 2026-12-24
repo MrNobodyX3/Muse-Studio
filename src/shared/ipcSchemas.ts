@@ -243,6 +243,12 @@ export const AssetsAssetInputSchema = z.object({
   assetId: z.string().min(1)
 })
 
+export const RenameAssetRequestSchema = z.object({
+  projectId: z.string().min(1),
+  assetId: z.string().min(1),
+  newName: z.string().trim().min(1).max(128)
+})
+
 export const AssetsCreateSubfolderInputSchema = z.object({
   projectId: z.string().min(1),
   subfolder: z.string().trim().min(1).max(100)
@@ -537,6 +543,7 @@ export const RunRequestSchema = z.object({
   prompt: z.string().max(500_000),
   inputAssetIds: z.array(z.string().min(1)).max(50),
   outputSubfolder: z.string().trim().min(1).max(100).optional(),
+  outputName: z.string().trim().min(1).max(128).optional(),
   promptWithReasoning: PromptWithReasoningConfigSchema.optional(),
   reasoning: ReasoningParamsSchema.optional(),
   image: ImageParamsSchema.optional(),

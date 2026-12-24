@@ -468,6 +468,8 @@ export interface RunRequest {
   prompt: string
   inputAssetIds: string[]
   outputSubfolder?: string
+  /** Optional base filename for outputs (sanitized; extension added automatically; deduped with -2, -3). */
+  outputName?: string
   promptWithReasoning?: PromptWithReasoningConfig
   reasoning?: ReasoningParams
   image?: ImageParams
