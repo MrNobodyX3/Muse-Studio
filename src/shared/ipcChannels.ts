@@ -1,0 +1,182 @@
+import type {
+  ApiKeyStatus,
+  ApiStatusInfo,
+  AppSettings,
+  AppSettingsPatch,
+  AssetRef,
+  AssetsUpdatedEvent,
+  AssetTextContent,
+  ConnectionTestResult,
+  IpcResult,
+  ModelInfo,
+  ProjectsChangedEvent,
+  ProjectSummary,
+  RealtimeSendRequest,
+  RealtimeStartRequest,
+  RealtimeStartResult,
+  RealtimeStopRequest,
+  RunRecord,
+  RunRequest,
+  RunStreamEvent,
+  UpdateUsageBudgetRequest,
+  UsageLedgerEntry,
+  UsageSummary,
+  WorkspaceProjectsState
+} from './types'
+
+/**
+ * Typed IPC invoke channel constants (renderer -> main).
+ */
+export const IPC_CHANNELS = {
+  // Auth (strict write-only hidden API key)
+  AUTH_GET_KEY_STATUS: 'auth:getKeyStatus',
+  AUTH_REPLACE_KEY: 'auth:replaceKey',
+  AUTH_CLEAR_KEY: 'auth:clearKey',
+  AUTH_TEST_CONNECTION: 'auth:testConnection',
+
+  // Projects
+  PROJECTS_GET_WORKSPACE: 'projects:getWorkspace',
+  PROJECTS_SELECT_WORKSPACE_FOLDER: 'projects:selectWorkspaceFolder',
+  PROJECTS_SET_WORKSPACE_FOLDER: 'projects:setWorkspaceFolder',
+  PROJECTS_CREATE_IN_WORKSPACE: 'projects:createInWorkspace',
+  PROJECTS_REVEAL_WORKSPACE_FOLDER: 'projects:revealWorkspaceFolder',
+  PROJECTS_LIST_RECENT: 'projects:listRecent',
+  PROJECTS_OPEN_DIALOG: 'projects:openDialog',
+  PROJECTS_OPEN: 'projects:open',
+  PROJECTS_CREATE: 'projects:create',
+  PROJECTS_CLOSE: 'projects:close',
+  PROJECTS_REVEAL_FOLDER: 'projects:revealFolder',
+  PROJECTS_REMOVE_RECENT: 'projects:removeRecent',
+
+  // Assets
+  ASSETS_LIST: 'assets:list',
+  ASSETS_IMPORT_DIALOG: 'assets:importDialog',
+  ASSETS_IMPORT_PATHS: 'assets:importPaths',
+  ASSETS_ADD_TEXT_REFERENCE: 'assets:addTextReference',
+  ASSETS_PROMOTE_OUTPUT_TO_REFERENCE: 'assets:promoteOutputToReference',
+  ASSETS_LIST_SUBFOLDERS: 'assets:listSubfolders',
+  ASSETS_CREATE_SUBFOLDER: 'assets:createSubfolder',
+  ASSETS_REVEAL: 'assets:reveal',
+  ASSETS_DELETE: 'assets:delete',
+  ASSETS_READ_TEXT: 'assets:readText',
+
+  // Models
+  MODELS_LIST: 'models:list',
+  MODELS_SYNC: 'models:sync',
+  MODELS_GET_STATUS: 'models:getStatus',
+
+  // Runs
+  RUNS_EXECUTE: 'runs:execute',
+  RUNS_CANCEL: 'runs:cancel',
+  RUNS_LIST: 'runs:list',
+  RUNS_GET: 'runs:get',
+  RUNS_REALTIME_START: 'runs:realtimeStart',
+  RUNS_REALTIME_SEND: 'runs:realtimeSend',
+  RUNS_REALTIME_STOP: 'runs:realtimeStop',
+
+  // Usage
+  USAGE_GET_SUMMARY: 'usage:getSummary',
+  USAGE_LIST_ENTRIES: 'usage:listEntries',
+  USAGE_UPDATE_BUDGET: 'usage:updateBudget',
+
+  // Settings
+  SETTINGS_GET: 'settings:get',
+  SETTINGS_UPDATE: 'settings:update'
+} as const
+
+export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
+
+/**
+ * Typed IPC push event channel constants (main -> renderer).
+ */
+export const IPC_EVENTS = {
+  PROJECTS_CHANGED: 'projects:changed',
+  ASSETS_UPDATED: 'assets:updated',
+  RUNS_STREAM_EVENT: 'runs:streamEvent',
+  USAGE_UPDATED: 'usage:updated'
+} as const
+
+export type IpcEventChannel = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS]
+
+export type UnsubscribeFn = () => void
+
+/**
+ * Safe, typed contextBridge API exposed at `window.muse`.
+ * Strict security invariant: NO method returns raw API key, prefix, suffix, mask, or length.
+ */
+export interface MuseApi {
+  auth: {
+    getKeyStatus(): Promise<IpcResult<ApiKeyStatus>>
+    replaceKey(apiKey: string): Promise<IpcResult<ApiKeyStatus>>
+    clearKey(): Promise<IpcResult<ApiKeyStatus>>
+    testConnection(): Promise<IpcResult<ConnectionTestResult>>
+  }
+  projects: {
+    getWorkspace(): Promise<IpcResult<WorkspaceProjectsState>>
+    selectWorkspaceFolder(): Promise<IpcResult<WorkspaceProjectsState | null>>
+    setWorkspaceFolder(rootPath: string): Promise<IpcResult<WorkspaceProjectsState>>
+    createInWorkspace(name: string): Promise<IpcResult<ProjectSummary>>
+    revealWorkspaceFolder(): Promise<IpcResult<boolean>>
+    listRecent(): Promise<IpcResult<ProjectSummary[]>>
+    openDialog(): Promise<IpcResult<ProjectSummary | null>>
+    open(rootPath: string): Promise<IpcResult<ProjectSummary>>
+    create(input: { rootPath: string; name?: string }): Promise<IpcResult<ProjectSummary>>
+    close(): Promise<IpcResult<null>>
+    revealFolder(projectId?: string): Promise<IpcResult<boolean>>
+    removeRecent(projectId: string): Promise<IpcResult<ProjectSummary[]>>
+    onChanged(listener: (event: ProjectsChangedEvent) => void): UnsubscribeFn
+  }
+  assets: {
+    list(input: { projectId: string }): Promise<IpcResult<AssetRef[]>>
+    importDialog(input: { projectId: string }): Promise<IpcResult<AssetRef[]>>
+    importPaths(input: { projectId: string; paths: string[] }): Promise<IpcResult<AssetRef[]>>
+    addTextReference(input: {
+      projectId: string
+      title: string
+      content: string
+    }): Promise<IpcResult<AssetRef>>
+    promoteOutputToReference(input: {
+      projectId: string
+      assetId: string
+    }): Promise<IpcResult<AssetRef>>
+    listSubfolders(input: { projectId: string }): Promise<IpcResult<string[]>>
+    createSubfolder(input: {
+      projectId: string
+      subfolder: string
+    }): Promise<IpcResult<string[]>>
+    reveal(input: { projectId: string; assetId: string }): Promise<IpcResult<boolean>>
+    delete(input: { projectId: string; assetId: string }): Promise<IpcResult<boolean>>
+    readText(input: { projectId: string; assetId: string }): Promise<IpcResult<AssetTextContent>>
+    getPathForFile(file: File): string
+    onUpdated(listener: (event: AssetsUpdatedEvent) => void): UnsubscribeFn
+  }
+  models: {
+    list(): Promise<IpcResult<ModelInfo[]>>
+    sync(): Promise<IpcResult<ModelInfo[]>>
+    getStatus(): Promise<IpcResult<ApiStatusInfo>>
+  }
+  runs: {
+    execute(request: RunRequest): Promise<IpcResult<RunRecord>>
+    cancel(input: { runId: string }): Promise<IpcResult<boolean>>
+    list(input: { projectId: string }): Promise<IpcResult<RunRecord[]>>
+    get(input: { projectId: string; runId: string }): Promise<IpcResult<RunRecord>>
+    realtimeStart(request: RealtimeStartRequest): Promise<IpcResult<RealtimeStartResult>>
+    realtimeSend(request: RealtimeSendRequest): Promise<IpcResult<boolean>>
+    realtimeStop(request: RealtimeStopRequest): Promise<IpcResult<boolean>>
+    onStreamEvent(listener: (event: RunStreamEvent) => void): UnsubscribeFn
+  }
+  usage: {
+    getSummary(input?: { projectId?: string | null }): Promise<IpcResult<UsageSummary>>
+    listEntries(input?: {
+      scope?: 'project' | 'global'
+      projectId?: string | null
+      limit?: number
+    }): Promise<IpcResult<UsageLedgerEntry[]>>
+    updateBudget(input: UpdateUsageBudgetRequest): Promise<IpcResult<UsageSummary>>
+    onUpdated(listener: (summary: UsageSummary) => void): UnsubscribeFn
+  }
+  settings: {
+    get(): Promise<IpcResult<AppSettings>>
+    update(patch: AppSettingsPatch): Promise<IpcResult<AppSettings>>
+  }
+}

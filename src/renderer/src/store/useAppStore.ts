@@ -1,0 +1,1451 @@
+import { create } from 'zustand'
+import {
+  BUILTIN_MODEL_CATALOG,
+  DEFAULT_MODEL_BY_STUDIO,
+  DEFAULT_SUBFOLDER_BY_STUDIO
+} from '@shared/modelCatalog'
+import type {
+  ApiKeyStatus,
+  ApiStatusInfo,
+  AppSettings,
+  AssetRef,
+  ConnectionTestResult,
+  ImageParams,
+  ModelInfo,
+  ProjectSummary,
+  ReasoningParams,
+  RunRecord,
+  RunRequest,
+  RunStreamEvent,
+  SegmentParams,
+  StudioMode,
+  ThemeMode,
+  UsageLedgerEntry,
+  UsageSummary,
+  UsageTotals,
+  VideoParams,
+  VoiceParams,
+  WorkspaceProjectItem
+} from '@shared/types'
+
+export interface RealtimeTranscriptLine {
+  id: string
+  sessionId: string
+  runId: string
+  text: string
+  speaker?: string
+  isFinal: boolean
+  timestamp: string
+}
+
+export interface StudioToast {
+  id: string
+  kind: 'info' | 'success' | 'warning' | 'error'
+  message: string
+  createdAt: string
+}
+
+export interface AppStoreState {
+  // Initialization & Global Errors
+  initialized: boolean
+  isInitializing: boolean
+  globalError: string | null
+  toasts: StudioToast[]
+
+  // Auth (strict write-only status — never stores raw key/prefix/length)
+  keyStatus: ApiKeyStatus
+  connectionTest: ConnectionTestResult | null
+  isTestingConnection: boolean
+
+  // Settings & Layout
+  theme: ThemeMode
+  sidebarCollapsed: boolean
+  inspectorCollapsed: boolean
+  apiKeyModalOpen: boolean
+  usageDrawerOpen: boolean
+  projectSwitcherOpen: boolean
+
+  // Workspace & Projects
+  workspaceRootPath: string | null
+  workspaceExists: boolean
+  workspaceProjects: WorkspaceProjectItem[]
+  isLoadingWorkspace: boolean
+  isCreatingProject: boolean
+  activeProject: ProjectSummary | null
+  recentProjects: ProjectSummary[]
+  isLoadingProject: boolean
+
+  // Assets & Subfolders
+  assets: AssetRef[]
+  subfolders: string[]
+  activeSubfolder: string
+  selectedAssetId: string | null
+  isLoadingAssets: boolean
+
+  // Closed-loop Composer & Output-to-Input Chaining
+  activeStudio: StudioMode
+  prompt: string
+  attachedInputs: AssetRef[]
+
+  // Models
+  models: ModelInfo[]
+  selectedModelByStudio: Record<StudioMode, string>
+  isSyncingModels: boolean
+  apiStatus: ApiStatusInfo | null
+
+  // Per-studio Modality Parameters
+  reasoningParams: ReasoningParams
+  imageParams: ImageParams
+  videoParams: VideoParams
+  voiceParams: VoiceParams
+  segmentParams: SegmentParams
+
+  // Runs & Streaming
+  runs: RunRecord[]
+  activeRunId: string | null
+  activeStreamText: string
+  activeStreamReasoning: string
+  isRunning: boolean
+  realtimeSessionId: string | null
+  realtimeState: 'idle' | 'connecting' | 'connected' | 'stopping' | 'error'
+  realtimeTranscript: RealtimeTranscriptLine[]
+
+  // Usage & Cost Ledger
+  usageSummary: UsageSummary
+  usageEntries: UsageLedgerEntry[]
+  usageScopeFilter: 'project' | 'global'
+  isLoadingUsage: boolean
+
+  // Actions: Lifecycle & Events
+  initialize: () => Promise<void>
+  subscribeEvents: () => () => void
+  pushToast: (kind: StudioToast['kind'], message: string) => void
+  dismissToast: (id: string) => void
+  clearGlobalError: () => void
+
+  // Actions: UI & Settings
+  setTheme: (theme: ThemeMode) => Promise<void>
+  toggleTheme: () => Promise<void>
+  setSidebarCollapsed: (collapsed: boolean) => Promise<void>
+  setInspectorCollapsed: (collapsed: boolean) => Promise<void>
+  setApiKeyModalOpen: (open: boolean) => void
+  setUsageDrawerOpen: (open: boolean) => void
+  setProjectSwitcherOpen: (open: boolean) => void
+
+  // Actions: Auth (write-only)
+  refreshKeyStatus: () => Promise<void>
+  replaceApiKey: (apiKey: string) => Promise<{ ok: boolean; message?: string }>
+  clearApiKey: () => Promise<{ ok: boolean; message?: string }>
+  testConnection: () => Promise<ConnectionTestResult>
+
+  // Actions: Workspace & Projects
+  refreshWorkspace: () => Promise<void>
+  selectWorkspaceFolder: () => Promise<boolean>
+  createProjectInWorkspace: (name: string) => Promise<boolean>
+  revealWorkspaceFolder: () => Promise<void>
+  refreshProjects: () => Promise<void>
+  openProjectDialog: () => Promise<ProjectSummary | null>
+  openProject: (rootPath: string) => Promise<ProjectSummary | null>
+  createProject: (rootPath: string, name?: string) => Promise<ProjectSummary | null>
+  closeProject: () => Promise<void>
+  revealProjectFolder: (projectId?: string) => Promise<void>
+  removeRecentProject: (projectId: string) => Promise<void>
+
+  // Actions: Assets & Subfolders
+  refreshAssets: (projectId?: string) => Promise<void>
+  importFilesDialog: () => Promise<AssetRef[]>
+  importFilePaths: (paths: string[]) => Promise<AssetRef[]>
+  addTextReference: (title: string, content: string) => Promise<AssetRef | null>
+  promoteOutputToReference: (assetId: string) => Promise<AssetRef | null>
+  createSubfolder: (subfolder: string) => Promise<string[]>
+  revealAsset: (assetId: string) => Promise<void>
+  deleteAsset: (assetId: string) => Promise<boolean>
+  readAssetText: (assetId: string) => Promise<string | null>
+  setSelectedAssetId: (assetId: string | null) => void
+  setActiveSubfolder: (subfolder: string) => void
+
+  // Actions: Studios, Composer & Output-to-Input Chaining
+  setActiveStudio: (studio: StudioMode) => void
+  setPrompt: (prompt: string) => void
+  attachInput: (asset: AssetRef, switchToStudio?: StudioMode) => void
+  detachInput: (assetId: string) => void
+  clearAttachedInputs: () => void
+
+  // Actions: Models & Parameters
+  refreshModels: () => Promise<void>
+  syncModels: () => Promise<void>
+  refreshApiStatus: () => Promise<void>
+  setSelectedModel: (studio: StudioMode, modelId: string) => void
+  updateReasoningParams: (patch: Partial<ReasoningParams>) => void
+  updateImageParams: (patch: Partial<ImageParams>) => void
+  updateVideoParams: (patch: Partial<VideoParams>) => void
+  updateVoiceParams: (patch: Partial<VoiceParams>) => void
+  updateSegmentParams: (patch: Partial<SegmentParams>) => void
+
+  // Actions: Runs & Realtime
+  refreshRuns: (projectId?: string) => Promise<void>
+  executeRun: (overrides?: Partial<RunRequest>) => Promise<RunRecord | null>
+  cancelActiveRun: (runId?: string) => Promise<void>
+  startRealtime: (mode: 'realtime_asr' | 'realtime_voice') => Promise<boolean>
+  sendRealtimeChunk: (input: {
+    type: 'audio_chunk' | 'text' | 'commit' | 'config'
+    audioBase64?: string
+    mimeType?: string
+    text?: string
+    config?: Record<string, unknown>
+  }) => Promise<void>
+  stopRealtime: () => Promise<void>
+  clearRealtimeTranscript: () => void
+  handleStreamEvent: (event: RunStreamEvent) => void
+
+  // Actions: Usage & Ledger
+  refreshUsage: (projectId?: string | null) => Promise<void>
+  refreshUsageEntries: (scope?: 'project' | 'global', limit?: number) => Promise<void>
+  setUsageScopeFilter: (scope: 'project' | 'global') => void
+  updateUsageBudget: (input: {
+    currentMonthlyCostUsd?: number
+    monthlyLimitUsd?: number | null
+  }) => Promise<{ ok: boolean; message?: string }>
+}
+
+function getCurrentLocalMonthKey(): string {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  return `${year}-${month}`
+}
+
+function emptyUsageTotals(): UsageTotals {
+  return {
+    costUsd: 0,
+    runCount: 0,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    imagesGenerated: 0,
+    videoSeconds: 0,
+    audioMinutes: 0,
+    samImages: 0,
+    samVideoFrames: 0
+  }
+}
+
+function createEmptyUsageSummary(): UsageSummary {
+  return {
+    global: emptyUsageTotals(),
+    project: null,
+    activeProjectId: null,
+    byModelGlobal: [],
+    byModelProject: [],
+    monthly: {
+      monthKey: getCurrentLocalMonthKey(),
+      trackedCostUsd: 0,
+      costOffsetUsd: 0,
+      effectiveCostUsd: 0,
+      limitUsd: null,
+      percentUsed: null,
+      limitExceeded: false
+    },
+    updatedAt: new Date().toISOString()
+  }
+}
+
+function applyThemeToDocument(theme: ThemeMode): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', theme)
+  }
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+export const useAppStore = create<AppStoreState>((set, get) => ({
+  initialized: false,
+  isInitializing: false,
+  globalError: null,
+  toasts: [],
+
+  keyStatus: {
+    configured: false,
+    state: 'missing',
+    updatedAt: null,
+    encryptionBackend: 'none'
+  },
+  connectionTest: null,
+  isTestingConnection: false,
+
+  theme: 'dark',
+  sidebarCollapsed: false,
+  inspectorCollapsed: false,
+  apiKeyModalOpen: false,
+  usageDrawerOpen: false,
+  projectSwitcherOpen: false,
+
+  workspaceRootPath: null,
+  workspaceExists: false,
+  workspaceProjects: [],
+  isLoadingWorkspace: false,
+  isCreatingProject: false,
+  activeProject: null,
+  recentProjects: [],
+  isLoadingProject: false,
+
+  assets: [],
+  subfolders: Object.values(DEFAULT_SUBFOLDER_BY_STUDIO),
+  activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO.reasoning,
+  selectedAssetId: null,
+  isLoadingAssets: false,
+
+  activeStudio: 'reasoning',
+  prompt: '',
+  attachedInputs: [],
+
+  models: BUILTIN_MODEL_CATALOG,
+  selectedModelByStudio: { ...DEFAULT_MODEL_BY_STUDIO },
+  isSyncingModels: false,
+  apiStatus: null,
+
+  reasoningParams: {
+    endpoint: 'chat_completions',
+    reasoningEffort: 'medium',
+    maxTokens: 4096,
+    temperature: 0.7,
+    systemPrompt: ''
+  },
+  imageParams: {
+    mode: 'generate',
+    size: '1024x1024',
+    aspectRatio: '1:1',
+    count: 1
+  },
+  videoParams: {
+    durationSeconds: 5,
+    aspectRatio: '16:9',
+    resolution: '720p'
+  },
+  voiceParams: {
+    mode: 'batch_transcribe',
+    diarize: true,
+    delegatedModelId: 'muse-ember-1.1',
+    sampleRate: 16000
+  },
+  segmentParams: {
+    textPrompts: [],
+    points: [],
+    boxes: []
+  },
+
+  runs: [],
+  activeRunId: null,
+  activeStreamText: '',
+  activeStreamReasoning: '',
+  isRunning: false,
+  realtimeSessionId: null,
+  realtimeState: 'idle',
+  realtimeTranscript: [],
+
+  usageSummary: createEmptyUsageSummary(),
+  usageEntries: [],
+  usageScopeFilter: 'global',
+  isLoadingUsage: false,
+
+  pushToast: (kind, message) => {
+    const id = makeId('toast')
+    const toast: StudioToast = {
+      id,
+      kind,
+      message,
+      createdAt: new Date().toISOString()
+    }
+    set((s) => ({ toasts: [...s.toasts.slice(-4), toast] }))
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        get().dismissToast(id)
+      }, kind === 'error' ? 6000 : 3500)
+    }
+  },
+
+  dismissToast: (id) => {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
+
+  clearGlobalError: () => set({ globalError: null }),
+
+  initialize: async () => {
+    if (get().initialized || get().isInitializing) return
+    set({ isInitializing: true, globalError: null })
+
+    try {
+      if (typeof window === 'undefined' || !window.muse) {
+        applyThemeToDocument(get().theme)
+        set({ initialized: true, isInitializing: false })
+        return
+      }
+
+      const [settingsRes, keyRes, recentRes, workspaceRes, modelsRes] = await Promise.all([
+        window.muse.settings.get(),
+        window.muse.auth.getKeyStatus(),
+        window.muse.projects.listRecent(),
+        window.muse.projects.getWorkspace(),
+        window.muse.models.list()
+      ])
+
+      let nextTheme: ThemeMode = 'dark'
+      let sidebarCollapsed = false
+      let inspectorCollapsed = false
+      let activeProjectId: string | null = null
+      let defaultModelId = DEFAULT_MODEL_BY_STUDIO.reasoning
+
+      if (settingsRes.ok) {
+        const s: AppSettings = settingsRes.data
+        nextTheme = s.theme
+        sidebarCollapsed = s.sidebarCollapsed
+        inspectorCollapsed = s.inspectorCollapsed
+        activeProjectId = s.activeProjectId
+        defaultModelId = s.defaultModelId || defaultModelId
+        set((prev) => ({
+          reasoningParams: {
+            ...prev.reasoningParams,
+            reasoningEffort: s.defaultReasoningEffort || prev.reasoningParams.reasoningEffort
+          }
+        }))
+      }
+      applyThemeToDocument(nextTheme)
+
+      const recentProjects = recentRes.ok ? recentRes.data : []
+      const workspaceState = workspaceRes.ok ? workspaceRes.data : null
+
+      set((prev) => ({
+        theme: nextTheme,
+        sidebarCollapsed,
+        inspectorCollapsed,
+        keyStatus: keyRes.ok ? keyRes.data : prev.keyStatus,
+        recentProjects,
+        workspaceRootPath: workspaceState?.workspaceRootPath ?? null,
+        workspaceExists: workspaceState?.workspaceExists ?? false,
+        workspaceProjects: workspaceState?.projects ?? [],
+        models: modelsRes.ok && modelsRes.data.length > 0 ? modelsRes.data : BUILTIN_MODEL_CATALOG,
+        selectedModelByStudio: {
+          ...prev.selectedModelByStudio,
+          reasoning: defaultModelId
+        }
+      }))
+
+      // Attempt to reopen last active project if it still exists
+      if (activeProjectId) {
+        const wsMatch = workspaceState?.projects.find((p) => p.id === activeProjectId && p.exists)
+        const recentMatch = recentProjects.find((p) => p.id === activeProjectId && p.exists)
+        const match = wsMatch ?? recentMatch
+        if (match) {
+          await get().openProject(match.rootPath)
+        }
+      }
+
+      await get().refreshUsage(get().activeProject?.id ?? null)
+      await get().refreshUsageEntries(get().activeProject ? 'project' : 'global')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to initialize Muse Studio'
+      set({ globalError: msg })
+    } finally {
+      set({ initialized: true, isInitializing: false })
+    }
+  },
+
+  subscribeEvents: () => {
+    if (typeof window === 'undefined' || !window.muse) {
+      return () => {}
+    }
+
+    const unsubs: Array<() => void> = []
+
+    unsubs.push(
+      window.muse.usage.onUpdated((summary) => {
+        set({ usageSummary: summary })
+        const scope = get().activeProject ? get().usageScopeFilter : 'global'
+        void get().refreshUsageEntries(scope)
+      })
+    )
+
+    unsubs.push(
+      window.muse.projects.onChanged((event) => {
+        const prevId = get().activeProject?.id ?? null
+        const nextId = event.activeProject?.id ?? null
+        set({
+          activeProject: event.activeProject,
+          recentProjects: event.recentProjects,
+          usageScopeFilter: event.activeProject ? get().usageScopeFilter : 'global'
+        })
+        void get().refreshWorkspace()
+        if (nextId !== prevId) {
+          set({
+            attachedInputs: [],
+            selectedAssetId: null,
+            runs: [],
+            activeRunId: null,
+            activeStreamText: '',
+            activeStreamReasoning: ''
+          })
+          if (nextId) {
+            void get().refreshAssets(nextId)
+            void get().refreshRuns(nextId)
+            void get().refreshUsage(nextId)
+          } else {
+            set({
+              assets: [],
+              subfolders: Object.values(DEFAULT_SUBFOLDER_BY_STUDIO)
+            })
+            void get().refreshUsage(null)
+          }
+        }
+      })
+    )
+
+    unsubs.push(
+      window.muse.assets.onUpdated((event) => {
+        const activeId = get().activeProject?.id
+        if (!activeId || event.projectId !== activeId) return
+        if (event.assets || event.subfolders) {
+          set((s) => ({
+            assets: event.assets ?? s.assets,
+            subfolders: event.subfolders ?? s.subfolders
+          }))
+        } else {
+          void get().refreshAssets(activeId)
+        }
+      })
+    )
+
+    unsubs.push(
+      window.muse.runs.onStreamEvent((event) => {
+        get().handleStreamEvent(event)
+      })
+    )
+
+    return () => {
+      for (const unsub of unsubs) {
+        try {
+          unsub()
+        } catch {
+          // ignore teardown errors
+        }
+      }
+    }
+  },
+
+  setTheme: async (theme) => {
+    applyThemeToDocument(theme)
+    set({ theme })
+    if (window.muse) {
+      await window.muse.settings.update({ theme })
+    }
+  },
+
+  toggleTheme: async () => {
+    const next: ThemeMode = get().theme === 'dark' ? 'light' : 'dark'
+    await get().setTheme(next)
+  },
+
+  setSidebarCollapsed: async (collapsed) => {
+    set({ sidebarCollapsed: collapsed })
+    if (window.muse) {
+      await window.muse.settings.update({ sidebarCollapsed: collapsed })
+    }
+  },
+
+  setInspectorCollapsed: async (collapsed) => {
+    set({ inspectorCollapsed: collapsed })
+    if (window.muse) {
+      await window.muse.settings.update({ inspectorCollapsed: collapsed })
+    }
+  },
+
+  setApiKeyModalOpen: (open) => {
+    set({ apiKeyModalOpen: open })
+    if (!open) {
+      set({ connectionTest: null })
+    }
+  },
+
+  setUsageDrawerOpen: (open) => {
+    set({ usageDrawerOpen: open })
+    if (open) {
+      const scope = get().activeProject ? get().usageScopeFilter : 'global'
+      void get().refreshUsage(get().activeProject?.id ?? null)
+      void get().refreshUsageEntries(scope)
+    }
+  },
+
+  setProjectSwitcherOpen: (open) => {
+    set({ projectSwitcherOpen: open })
+    if (open) {
+      void get().refreshProjects()
+    }
+  },
+
+  refreshKeyStatus: async () => {
+    if (!window.muse) return
+    const res = await window.muse.auth.getKeyStatus()
+    if (res.ok) {
+      set({ keyStatus: res.data })
+    }
+  },
+
+  replaceApiKey: async (apiKey) => {
+    if (!window.muse) return { ok: false, message: 'IPC bridge unavailable' }
+    const res = await window.muse.auth.replaceKey(apiKey)
+    if (res.ok) {
+      set({ keyStatus: res.data, connectionTest: null })
+      get().pushToast('success', 'API key saved securely.')
+      return { ok: true }
+    }
+    return { ok: false, message: res.error.message }
+  },
+
+  clearApiKey: async () => {
+    if (!window.muse) return { ok: false, message: 'IPC bridge unavailable' }
+    const res = await window.muse.auth.clearKey()
+    if (res.ok) {
+      set({ keyStatus: res.data, connectionTest: null })
+      get().pushToast('info', 'API key removed.')
+      return { ok: true }
+    }
+    return { ok: false, message: res.error.message }
+  },
+
+  testConnection: async () => {
+    set({ isTestingConnection: true, connectionTest: null })
+    try {
+      if (!window.muse) {
+        const res: ConnectionTestResult = {
+          connected: false,
+          message: 'IPC bridge unavailable'
+        }
+        set({ connectionTest: res })
+        return res
+      }
+      const res = await window.muse.auth.testConnection()
+      if (res.ok) {
+        set({ connectionTest: res.data })
+        return res.data
+      }
+      const fail: ConnectionTestResult = {
+        connected: false,
+        message: res.error.message
+      }
+      set({ connectionTest: fail })
+      return fail
+    } finally {
+      set({ isTestingConnection: false })
+    }
+  },
+
+  refreshWorkspace: async () => {
+    if (!window.muse) return
+    set({ isLoadingWorkspace: true })
+    try {
+      const res = await window.muse.projects.getWorkspace()
+      if (res.ok) {
+        set({
+          workspaceRootPath: res.data.workspaceRootPath,
+          workspaceExists: res.data.workspaceExists,
+          workspaceProjects: res.data.projects
+        })
+      }
+    } finally {
+      set({ isLoadingWorkspace: false })
+    }
+  },
+
+  selectWorkspaceFolder: async () => {
+    if (!window.muse) return false
+    set({ isLoadingWorkspace: true })
+    try {
+      const res = await window.muse.projects.selectWorkspaceFolder()
+      if (!res.ok) {
+        get().pushToast('error', res.error.message)
+        return false
+      }
+      if (!res.data) {
+        // User cancelled folder dialog
+        return false
+      }
+      const nextActive = res.data.activeProject
+      const prevActiveId = get().activeProject?.id ?? null
+      set({
+        workspaceRootPath: res.data.workspaceRootPath,
+        workspaceExists: res.data.workspaceExists,
+        workspaceProjects: res.data.projects,
+        activeProject: nextActive,
+        projectSwitcherOpen: false,
+        usageScopeFilter: nextActive ? get().usageScopeFilter : 'global'
+      })
+      if (nextActive?.id !== prevActiveId) {
+        set({
+          attachedInputs: [],
+          selectedAssetId: null,
+          runs: [],
+          activeRunId: null,
+          activeStreamText: '',
+          activeStreamReasoning: ''
+        })
+      }
+      if (nextActive) {
+        await Promise.all([
+          get().refreshProjects(),
+          get().refreshAssets(nextActive.id),
+          get().refreshRuns(nextActive.id),
+          get().refreshUsage(nextActive.id)
+        ])
+      } else {
+        set({
+          assets: [],
+          subfolders: Object.values(DEFAULT_SUBFOLDER_BY_STUDIO)
+        })
+        await Promise.all([get().refreshProjects(), get().refreshUsage(null)])
+      }
+      const count = res.data.projects.length
+      get().pushToast(
+        'success',
+        count > 0
+          ? `Workspace folder set (${count} project${count === 1 ? '' : 's'} found).`
+          : 'Workspace folder set. Create your first project in the side panel.'
+      )
+      return true
+    } finally {
+      set({ isLoadingWorkspace: false })
+    }
+  },
+
+  createProjectInWorkspace: async (name) => {
+    const trimmed = name.trim()
+    if (!trimmed) {
+      get().pushToast('warning', 'Enter a project name first.')
+      return false
+    }
+    if (!window.muse) return false
+    set({ isCreatingProject: true })
+    try {
+      const res = await window.muse.projects.createInWorkspace(trimmed)
+      if (!res.ok) {
+        get().pushToast('error', res.error.message)
+        return false
+      }
+      const project = res.data
+      set({
+        activeProject: project,
+        projectSwitcherOpen: false,
+        attachedInputs: [],
+        selectedAssetId: null,
+        runs: [],
+        activeRunId: null,
+        activeStreamText: '',
+        activeStreamReasoning: ''
+      })
+      await Promise.all([
+        get().refreshWorkspace(),
+        get().refreshProjects(),
+        get().refreshAssets(project.id),
+        get().refreshRuns(project.id),
+        get().refreshUsage(project.id)
+      ])
+      get().pushToast('success', `Created project "${project.name}"`)
+      return true
+    } finally {
+      set({ isCreatingProject: false })
+    }
+  },
+
+  revealWorkspaceFolder: async () => {
+    if (!window.muse) return
+    const res = await window.muse.projects.revealWorkspaceFolder()
+    if (!res.ok) {
+      get().pushToast('error', res.error.message)
+    }
+  },
+
+  refreshProjects: async () => {
+    if (!window.muse) return
+    const res = await window.muse.projects.listRecent()
+    if (res.ok) {
+      set({ recentProjects: res.data })
+    }
+  },
+
+  openProjectDialog: async () => {
+    if (!window.muse) return null
+    set({ isLoadingProject: true })
+    try {
+      const res = await window.muse.projects.openDialog()
+      if (res.ok && res.data) {
+        set({
+          activeProject: res.data,
+          projectSwitcherOpen: false,
+          attachedInputs: [],
+          selectedAssetId: null
+        })
+        await Promise.all([
+          get().refreshProjects(),
+          get().refreshAssets(res.data.id),
+          get().refreshRuns(res.data.id),
+          get().refreshUsage(res.data.id)
+        ])
+        get().pushToast('success', `Opened project "${res.data.name}"`)
+        return res.data
+      }
+      if (!res.ok) {
+        get().pushToast('error', res.error.message)
+      }
+      return null
+    } finally {
+      set({ isLoadingProject: false })
+    }
+  },
+
+  openProject: async (rootPath) => {
+    if (!window.muse) return null
+    set({ isLoadingProject: true })
+    try {
+      const res = await window.muse.projects.open(rootPath)
+      if (res.ok) {
+        set({
+          activeProject: res.data,
+          projectSwitcherOpen: false,
+          attachedInputs: [],
+          selectedAssetId: null,
+          runs: [],
+          activeRunId: null,
+          activeStreamText: '',
+          activeStreamReasoning: ''
+        })
+        await Promise.all([
+          get().refreshWorkspace(),
+          get().refreshProjects(),
+          get().refreshAssets(res.data.id),
+          get().refreshRuns(res.data.id),
+          get().refreshUsage(res.data.id)
+        ])
+        return res.data
+      }
+      get().pushToast('error', res.error.message)
+      return null
+    } finally {
+      set({ isLoadingProject: false })
+    }
+  },
+
+  createProject: async (rootPath, name) => {
+    if (!window.muse) return null
+    set({ isLoadingProject: true })
+    try {
+      const res = await window.muse.projects.create({ rootPath, name })
+      if (res.ok) {
+        set({
+          activeProject: res.data,
+          projectSwitcherOpen: false,
+          attachedInputs: [],
+          selectedAssetId: null
+        })
+        await Promise.all([
+          get().refreshProjects(),
+          get().refreshAssets(res.data.id),
+          get().refreshRuns(res.data.id),
+          get().refreshUsage(res.data.id)
+        ])
+        get().pushToast('success', `Created project "${res.data.name}"`)
+        return res.data
+      }
+      get().pushToast('error', res.error.message)
+      return null
+    } finally {
+      set({ isLoadingProject: false })
+    }
+  },
+
+  closeProject: async () => {
+    if (!window.muse) return
+    const res = await window.muse.projects.close()
+    if (res.ok) {
+      set({
+        activeProject: null,
+        assets: [],
+        runs: [],
+        attachedInputs: [],
+        selectedAssetId: null,
+        activeRunId: null,
+        activeStreamText: '',
+        activeStreamReasoning: '',
+        usageScopeFilter: 'global',
+        projectSwitcherOpen: false
+      })
+      await Promise.all([get().refreshWorkspace(), get().refreshUsage(null)])
+    }
+  },
+
+  revealProjectFolder: async (projectId) => {
+    if (!window.muse) return
+    await window.muse.projects.revealFolder(projectId ?? get().activeProject?.id)
+  },
+
+  removeRecentProject: async (projectId) => {
+    if (!window.muse) return
+    const res = await window.muse.projects.removeRecent(projectId)
+    if (res.ok) {
+      set((s) => ({
+        recentProjects: res.data,
+        activeProject: s.activeProject?.id === projectId ? null : s.activeProject
+      }))
+    }
+  },
+
+  refreshAssets: async (projectId) => {
+    const pid = projectId ?? get().activeProject?.id
+    if (!pid || !window.muse) return
+    set({ isLoadingAssets: true })
+    try {
+      const [assetsRes, foldersRes] = await Promise.all([
+        window.muse.assets.list({ projectId: pid }),
+        window.muse.assets.listSubfolders({ projectId: pid })
+      ])
+      if (assetsRes.ok) {
+        set({ assets: assetsRes.data })
+      }
+      if (foldersRes.ok) {
+        set({ subfolders: foldersRes.data })
+      }
+    } finally {
+      set({ isLoadingAssets: false })
+    }
+  },
+
+  importFilesDialog: async () => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) {
+      get().pushToast('warning', 'Open a project folder before importing references.')
+      return []
+    }
+    const res = await window.muse.assets.importDialog({ projectId: pid })
+    if (res.ok) {
+      if (res.data.length > 0) {
+        get().pushToast('success', `Imported ${res.data.length} reference file(s).`)
+        await get().refreshAssets(pid)
+      }
+      return res.data
+    }
+    get().pushToast('error', res.error.message)
+    return []
+  },
+
+  importFilePaths: async (paths) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse || paths.length === 0) return []
+    const res = await window.muse.assets.importPaths({ projectId: pid, paths })
+    if (res.ok) {
+      if (res.data.length > 0) {
+        get().pushToast('success', `Imported ${res.data.length} reference file(s).`)
+        await get().refreshAssets(pid)
+      }
+      return res.data
+    }
+    get().pushToast('error', res.error.message)
+    return []
+  },
+
+  addTextReference: async (title, content) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) {
+      get().pushToast('warning', 'Open a project folder first.')
+      return null
+    }
+    const res = await window.muse.assets.addTextReference({ projectId: pid, title, content })
+    if (res.ok) {
+      get().pushToast('success', `Saved note "${res.data.filename}" to references.`)
+      await get().refreshAssets(pid)
+      return res.data
+    }
+    get().pushToast('error', res.error.message)
+    return null
+  },
+
+  promoteOutputToReference: async (assetId) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return null
+    const res = await window.muse.assets.promoteOutputToReference({ projectId: pid, assetId })
+    if (res.ok) {
+      get().pushToast('success', `Saved "${res.data.filename}" to references.`)
+      await get().refreshAssets(pid)
+      return res.data
+    }
+    get().pushToast('error', res.error.message)
+    return null
+  },
+
+  createSubfolder: async (subfolder) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return get().subfolders
+    const res = await window.muse.assets.createSubfolder({ projectId: pid, subfolder })
+    if (res.ok) {
+      set({ subfolders: res.data, activeSubfolder: subfolder.trim() })
+      get().pushToast('success', `Created outputs/${subfolder.trim()}/`)
+      return res.data
+    }
+    get().pushToast('error', res.error.message)
+    return get().subfolders
+  },
+
+  revealAsset: async (assetId) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return
+    await window.muse.assets.reveal({ projectId: pid, assetId })
+  },
+
+  deleteAsset: async (assetId) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return false
+    const res = await window.muse.assets.delete({ projectId: pid, assetId })
+    if (res.ok) {
+      set((s) => ({
+        assets: s.assets.filter((a) => a.id !== assetId),
+        attachedInputs: s.attachedInputs.filter((a) => a.id !== assetId),
+        selectedAssetId: s.selectedAssetId === assetId ? null : s.selectedAssetId
+      }))
+      get().pushToast('info', 'Asset deleted.')
+      return true
+    }
+    get().pushToast('error', res.error.message)
+    return false
+  },
+
+  readAssetText: async (assetId) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return null
+    const res = await window.muse.assets.readText({ projectId: pid, assetId })
+    return res.ok ? res.data.content : null
+  },
+
+  setSelectedAssetId: (assetId) => set({ selectedAssetId: assetId }),
+
+  setActiveSubfolder: (subfolder) => set({ activeSubfolder: subfolder }),
+
+  setActiveStudio: (studio) => {
+    set({
+      activeStudio: studio,
+      activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO[studio]
+    })
+  },
+
+  setPrompt: (prompt) => set({ prompt }),
+
+  attachInput: (asset, switchToStudio) => {
+    set((s) => {
+      const exists = s.attachedInputs.some((a) => a.id === asset.id)
+      const nextInputs = exists ? s.attachedInputs : [...s.attachedInputs, asset]
+      const nextStudio = switchToStudio ?? s.activeStudio
+      const nextSubfolder = switchToStudio
+        ? DEFAULT_SUBFOLDER_BY_STUDIO[switchToStudio]
+        : s.activeSubfolder
+      return {
+        attachedInputs: nextInputs,
+        activeStudio: nextStudio,
+        activeSubfolder: nextSubfolder
+      }
+    })
+    get().pushToast('info', `Attached "${asset.filename}" as input`)
+  },
+
+  detachInput: (assetId) => {
+    set((s) => ({
+      attachedInputs: s.attachedInputs.filter((a) => a.id !== assetId)
+    }))
+  },
+
+  clearAttachedInputs: () => set({ attachedInputs: [] }),
+
+  refreshModels: async () => {
+    if (!window.muse) return
+    const res = await window.muse.models.list()
+    if (res.ok && res.data.length > 0) {
+      set({ models: res.data })
+    }
+  },
+
+  syncModels: async () => {
+    if (!window.muse) return
+    set({ isSyncingModels: true })
+    try {
+      const res = await window.muse.models.sync()
+      if (res.ok) {
+        set({ models: res.data })
+        get().pushToast('success', `Synced ${res.data.length} models from Meta API.`)
+      } else {
+        get().pushToast('error', res.error.message)
+      }
+    } finally {
+      set({ isSyncingModels: false })
+    }
+  },
+
+  refreshApiStatus: async () => {
+    if (!window.muse) return
+    const res = await window.muse.models.getStatus()
+    if (res.ok) {
+      set({ apiStatus: res.data })
+    }
+  },
+
+  setSelectedModel: (studio, modelId) => {
+    set((s) => ({
+      selectedModelByStudio: {
+        ...s.selectedModelByStudio,
+        [studio]: modelId
+      }
+    }))
+    if (studio === 'reasoning' && window.muse) {
+      void window.muse.settings.update({ defaultModelId: modelId })
+    }
+  },
+
+  updateReasoningParams: (patch) =>
+    set((s) => ({ reasoningParams: { ...s.reasoningParams, ...patch } })),
+  updateImageParams: (patch) =>
+    set((s) => ({ imageParams: { ...s.imageParams, ...patch } })),
+  updateVideoParams: (patch) =>
+    set((s) => ({ videoParams: { ...s.videoParams, ...patch } })),
+  updateVoiceParams: (patch) =>
+    set((s) => ({ voiceParams: { ...s.voiceParams, ...patch } })),
+  updateSegmentParams: (patch) =>
+    set((s) => ({ segmentParams: { ...s.segmentParams, ...patch } })),
+
+  refreshRuns: async (projectId) => {
+    const pid = projectId ?? get().activeProject?.id
+    if (!pid || !window.muse) return
+    const res = await window.muse.runs.list({ projectId: pid })
+    if (res.ok) {
+      set({ runs: res.data })
+    }
+  },
+
+  executeRun: async (overrides) => {
+    const state = get()
+    const project = state.activeProject
+    if (!project) {
+      state.pushToast('warning', 'Select a folder and create a project in the side panel first.')
+      void state.setSidebarCollapsed(false)
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('muse:focus-projects'))
+      }
+      return null
+    }
+    if (!state.keyStatus.configured) {
+      state.pushToast('warning', 'Please configure your Meta Model API key first.')
+      set({ apiKeyModalOpen: true })
+      return null
+    }
+    if (!window.muse) return null
+
+    const studioMode = overrides?.studioMode ?? state.activeStudio
+    const modelId = overrides?.modelId ?? state.selectedModelByStudio[studioMode]
+    const prompt = overrides?.prompt ?? state.prompt
+    const inputAssetIds = overrides?.inputAssetIds ?? state.attachedInputs.map((a) => a.id)
+    const outputSubfolder =
+      overrides?.outputSubfolder ?? state.activeSubfolder ?? DEFAULT_SUBFOLDER_BY_STUDIO[studioMode]
+
+    const request: RunRequest = {
+      projectId: project.id,
+      studioMode,
+      modelId,
+      prompt,
+      inputAssetIds,
+      outputSubfolder,
+      reasoning: studioMode === 'reasoning' ? overrides?.reasoning ?? state.reasoningParams : undefined,
+      image: studioMode === 'image' ? overrides?.image ?? state.imageParams : undefined,
+      video: studioMode === 'video' ? overrides?.video ?? state.videoParams : undefined,
+      voice: studioMode === 'voice' ? overrides?.voice ?? state.voiceParams : undefined,
+      segment: studioMode === 'segment' ? overrides?.segment ?? state.segmentParams : undefined
+    }
+
+    set({
+      isRunning: true,
+      activeStreamText: '',
+      activeStreamReasoning: ''
+    })
+
+    const res = await window.muse.runs.execute(request)
+    if (res.ok) {
+      const record = res.data
+      set((s) => {
+        const exists = s.runs.some((r) => r.id === record.id)
+        const runs = exists
+          ? s.runs.map((r) => (r.id === record.id ? record : r))
+          : [record, ...s.runs]
+        const finished =
+          record.status === 'completed' ||
+          record.status === 'failed' ||
+          record.status === 'cancelled'
+        return {
+          runs,
+          activeRunId: record.id,
+          isRunning: finished ? false : s.isRunning
+        }
+      })
+      void get().refreshAssets(project.id)
+      void get().refreshUsage(project.id)
+      return record
+    }
+
+    set({ isRunning: false })
+    if (res.error.code === 'BUDGET_LIMIT_EXCEEDED') {
+      void get().refreshUsage(project.id)
+      get().pushToast('error', `API calls blocked locally: ${res.error.message}`)
+    } else {
+      get().pushToast('error', res.error.message)
+    }
+    return null
+  },
+
+  cancelActiveRun: async (runId) => {
+    const targetId = runId ?? get().activeRunId
+    if (!targetId || !window.muse) return
+    const res = await window.muse.runs.cancel({ runId: targetId })
+    if (res.ok) {
+      set({ isRunning: false })
+      get().pushToast('info', 'Run cancelled.')
+    }
+  },
+
+  startRealtime: async (mode) => {
+    const state = get()
+    const project = state.activeProject
+    if (!project) {
+      state.pushToast('warning', 'Open a project folder first.')
+      return false
+    }
+    if (!state.keyStatus.configured) {
+      state.pushToast('warning', 'Configure your Meta Model API key first.')
+      set({ apiKeyModalOpen: true })
+      return false
+    }
+    if (!window.muse) return false
+
+    const modelId =
+      mode === 'realtime_voice'
+        ? 'muse-realtime-voice-1.0'
+        : state.selectedModelByStudio.voice || 'muse-voice-transcribe-1.0'
+
+    set({ realtimeState: 'connecting' })
+    const res = await window.muse.runs.realtimeStart({
+      projectId: project.id,
+      modelId,
+      mode,
+      language: state.voiceParams.language,
+      delegatedModelId: state.voiceParams.delegatedModelId,
+      outputSubfolder: state.activeSubfolder || DEFAULT_SUBFOLDER_BY_STUDIO.voice,
+      sampleRate: state.voiceParams.sampleRate
+    })
+
+    if (res.ok) {
+      set({
+        realtimeSessionId: res.data.sessionId,
+        activeRunId: res.data.runId,
+        realtimeState: res.data.state
+      })
+      return true
+    }
+
+    set({ realtimeState: 'error' })
+    if (res.error.code === 'BUDGET_LIMIT_EXCEEDED') {
+      void get().refreshUsage(project.id)
+      get().pushToast('error', `API calls blocked locally: ${res.error.message}`)
+    } else {
+      get().pushToast('error', res.error.message)
+    }
+    return false
+  },
+
+  sendRealtimeChunk: async (input) => {
+    const sessionId = get().realtimeSessionId
+    if (!sessionId || !window.muse) return
+    await window.muse.runs.realtimeSend({
+      sessionId,
+      ...input
+    })
+  },
+
+  stopRealtime: async () => {
+    const sessionId = get().realtimeSessionId
+    if (!sessionId || !window.muse) {
+      set({ realtimeState: 'idle', realtimeSessionId: null })
+      return
+    }
+    set({ realtimeState: 'stopping' })
+    await window.muse.runs.realtimeStop({ sessionId })
+    set({ realtimeState: 'idle', realtimeSessionId: null })
+  },
+
+  clearRealtimeTranscript: () => set({ realtimeTranscript: [] }),
+
+  handleStreamEvent: (event) => {
+    set((s) => {
+      let nextStreamText = s.activeStreamText
+      let nextStreamReasoning = s.activeStreamReasoning
+      let nextIsRunning = s.isRunning
+      let nextActiveRunId = s.activeRunId
+      let nextRuns = s.runs
+      let nextRealtimeState = s.realtimeState
+      let nextRealtimeSessionId = s.realtimeSessionId
+      let nextRealtimeTranscript = s.realtimeTranscript
+      let nextAssets = s.assets
+
+      if (event.type === 'text_delta' && event.delta) {
+        nextActiveRunId = event.runId
+        nextStreamText += event.delta
+      } else if (event.type === 'reasoning_delta' && event.reasoningDelta) {
+        nextActiveRunId = event.runId
+        nextStreamReasoning += event.reasoningDelta
+      } else if (event.type === 'output_asset' && event.asset) {
+        if (!s.assets.some((a) => a.id === event.asset!.id)) {
+          nextAssets = [event.asset, ...s.assets]
+        }
+      } else if (event.type === 'realtime_transcript' && event.delta) {
+        nextRealtimeTranscript = [
+          ...s.realtimeTranscript,
+          {
+            id: makeId('rt'),
+            sessionId: event.sessionId ?? '',
+            runId: event.runId,
+            text: event.delta,
+            speaker: event.speaker,
+            isFinal: Boolean(event.isFinal),
+            timestamp: event.timestamp
+          }
+        ]
+      } else if (event.type === 'realtime_state') {
+        const msg = (event.message ?? '').toLowerCase()
+        if (event.status === 'streaming' || msg === 'connected' || msg.startsWith('connected')) {
+          nextRealtimeState = 'connected'
+        } else if (event.status === 'running' || msg === 'connecting' || msg.startsWith('connecting')) {
+          nextRealtimeState = 'connecting'
+        } else if (
+          event.status === 'completed' ||
+          event.status === 'cancelled' ||
+          msg === 'closed' ||
+          msg === 'idle' ||
+          msg.includes('closed')
+        ) {
+          nextRealtimeState = 'idle'
+          nextRealtimeSessionId = null
+        } else if (event.status === 'failed' || msg === 'error') {
+          nextRealtimeState = 'error'
+          nextRealtimeSessionId = null
+        }
+      }
+
+      if (event.run) {
+        const exists = s.runs.some((r) => r.id === event.run!.id)
+        nextRuns = exists
+          ? s.runs.map((r) => (r.id === event.run!.id ? event.run! : r))
+          : [event.run, ...s.runs]
+      } else if (event.status || event.progress !== undefined || event.usage || event.costUsd !== undefined) {
+        nextRuns = s.runs.map((r) =>
+          r.id === event.runId
+            ? {
+                ...r,
+                status: event.status ?? r.status,
+                progress: event.progress ?? r.progress,
+                usage: event.usage ?? r.usage,
+                costUsd: event.costUsd ?? r.costUsd,
+                updatedAt: event.timestamp
+              }
+            : r
+        )
+      }
+
+      if (event.type === 'completed' || event.type === 'error' || event.type === 'cancelled') {
+        if (s.activeRunId === event.runId || !s.activeRunId) {
+          nextIsRunning = false
+        }
+      }
+
+      return {
+        activeRunId: nextActiveRunId,
+        activeStreamText: nextStreamText,
+        activeStreamReasoning: nextStreamReasoning,
+        isRunning: nextIsRunning,
+        runs: nextRuns,
+        assets: nextAssets,
+        realtimeState: nextRealtimeState,
+        realtimeSessionId: nextRealtimeSessionId,
+        realtimeTranscript: nextRealtimeTranscript
+      }
+    })
+
+    if (event.type === 'error' && event.error) {
+      if (event.error.code === 'BUDGET_LIMIT_EXCEEDED') {
+        void get().refreshUsage(event.projectId)
+        get().pushToast('error', `API calls blocked locally: ${event.error.message}`)
+      } else {
+        get().pushToast('error', event.error.message)
+      }
+    } else if (event.type === 'retry' && event.message) {
+      get().pushToast('warning', event.message)
+    } else if (event.type === 'completed') {
+      void get().refreshAssets(event.projectId)
+      void get().refreshUsage(event.projectId)
+    }
+  },
+
+  refreshUsage: async (projectId) => {
+    if (!window.muse) return
+    const pid = projectId !== undefined ? projectId : get().activeProject?.id ?? null
+    const res = await window.muse.usage.getSummary({ projectId: pid })
+    if (res.ok) {
+      set({ usageSummary: res.data })
+    }
+  },
+
+  refreshUsageEntries: async (scope, limit = 100) => {
+    if (!window.muse) return
+    set({ isLoadingUsage: true })
+    try {
+      const activeProjectId = get().activeProject?.id ?? null
+      const effectiveScope = scope ?? (activeProjectId ? get().usageScopeFilter : 'global')
+      const res = await window.muse.usage.listEntries({
+        scope: effectiveScope,
+        projectId: effectiveScope === 'project' ? activeProjectId : null,
+        limit
+      })
+      if (res.ok) {
+        set({ usageEntries: res.data })
+      }
+    } finally {
+      set({ isLoadingUsage: false })
+    }
+  },
+
+  setUsageScopeFilter: (scope) => {
+    const effective = scope === 'project' && !get().activeProject ? 'global' : scope
+    set({ usageScopeFilter: effective })
+    void get().refreshUsageEntries(effective)
+  },
+
+  updateUsageBudget: async (input) => {
+    if (!window.muse) {
+      const message = 'IPC bridge unavailable'
+      get().pushToast('error', message)
+      return { ok: false, message }
+    }
+    const res = await window.muse.usage.updateBudget(input)
+    if (res.ok) {
+      set({ usageSummary: res.data })
+      const summaryMsg =
+        input.monthlyLimitUsd === null && input.currentMonthlyCostUsd === undefined
+          ? 'Monthly spending limit cleared.'
+          : 'Monthly budget updated.'
+      get().pushToast('success', summaryMsg)
+      return { ok: true }
+    }
+    get().pushToast('error', res.error.message)
+    return { ok: false, message: res.error.message }
+  }
+}))

@@ -1,0 +1,205 @@
+import { useEffect } from 'react'
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
+import { useAppStore } from './store/useAppStore'
+import { TopBar } from './components/layout/TopBar'
+import { ApiKeyModal } from './components/auth/ApiKeyModal'
+import { UsageDrawer } from './components/usage/UsageDrawer'
+import { SidebarAssets } from './components/assets/SidebarAssets'
+import { Composer } from './components/workspace/Composer'
+import { InspectorPanel } from './components/inspector/InspectorPanel'
+import { ReasoningStudio } from './components/studios/ReasoningStudio'
+import { ImageStudio } from './components/studios/ImageStudio'
+import { VideoStudio } from './components/studios/VideoStudio'
+import { VoiceStudio } from './components/studios/VoiceStudio'
+import { SegmentStudio } from './components/studios/SegmentStudio'
+
+function ActiveStudioView() {
+  const activeStudio = useAppStore((s) => s.activeStudio)
+
+  switch (activeStudio) {
+    case 'reasoning':
+      return <ReasoningStudio />
+    case 'image':
+      return <ImageStudio />
+    case 'video':
+      return <VideoStudio />
+    case 'voice':
+      return <VoiceStudio />
+    case 'segment':
+      return <SegmentStudio />
+  }
+}
+
+function ToastContainer() {
+  const toasts = useAppStore((s) => s.toasts)
+  const dismissToast = useAppStore((s) => s.dismissToast)
+
+  if (toasts.length === 0) return null
+
+  return (
+    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none max-w-sm">
+      {toasts.map((toast) => {
+        const color =
+          toast.kind === 'success'
+            ? 'var(--status-success)'
+            : toast.kind === 'warning'
+              ? 'var(--status-warning)'
+              : toast.kind === 'error'
+                ? 'var(--status-error)'
+                : 'var(--accent-sky)'
+
+        const Icon =
+          toast.kind === 'success'
+            ? CheckCircle2
+            : toast.kind === 'warning' || toast.kind === 'error'
+              ? AlertCircle
+              : Info
+
+        return (
+          <div
+            key={toast.id}
+            className="pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-md)',
+              color: 'var(--text-primary)'
+            }}
+          >
+            <Icon className="w-4 h-4 shrink-0 mt-0.5" style={{ color }} />
+            <span className="flex-1 leading-snug">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              className="p-0.5 rounded cursor-pointer shrink-0"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Dismiss notification"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function App() {
+  const initialize = useAppStore((s) => s.initialize)
+  const subscribeEvents = useAppStore((s) => s.subscribeEvents)
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
+  const inspectorCollapsed = useAppStore((s) => s.inspectorCollapsed)
+  const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed)
+  const setInspectorCollapsed = useAppStore((s) => s.setInspectorCollapsed)
+  const setApiKeyModalOpen = useAppStore((s) => s.setApiKeyModalOpen)
+  const setUsageDrawerOpen = useAppStore((s) => s.setUsageDrawerOpen)
+  const globalError = useAppStore((s) => s.globalError)
+  const clearGlobalError = useAppStore((s) => s.clearGlobalError)
+
+  useEffect(() => {
+    const unsubscribe = subscribeEvents()
+    void initialize()
+    return unsubscribe
+  }, [initialize, subscribeEvents])
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey
+      if (!mod) return
+
+      const key = e.key.toLowerCase()
+      if (key === 'b' && !e.shiftKey) {
+        e.preventDefault()
+        void setSidebarCollapsed(!useAppStore.getState().sidebarCollapsed)
+      } else if (key === 'i' && !e.shiftKey) {
+        e.preventDefault()
+        void setInspectorCollapsed(!useAppStore.getState().inspectorCollapsed)
+      } else if (key === 'k' && e.shiftKey) {
+        e.preventDefault()
+        setApiKeyModalOpen(true)
+      } else if (key === 'u' && e.shiftKey) {
+        e.preventDefault()
+        setUsageDrawerOpen(true)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [setSidebarCollapsed, setInspectorCollapsed, setApiKeyModalOpen, setUsageDrawerOpen])
+
+  return (
+    <div
+      className="h-screen w-screen flex flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+    >
+      <TopBar />
+
+      {globalError && (
+        <div
+          className="px-4 py-2 border-b flex items-center justify-between text-xs shrink-0"
+          style={{
+            backgroundColor: 'var(--status-error-soft)',
+            borderColor: 'rgba(239, 68, 68, 0.3)',
+            color: 'var(--text-primary)'
+          }}
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5" style={{ color: 'var(--status-error)' }} />
+            {globalError}
+          </span>
+          <button
+            type="button"
+            onClick={clearGlobalError}
+            className="p-0.5 rounded cursor-pointer"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* 3-Pane Developer Workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {!sidebarCollapsed && (
+          <div
+            className="w-[260px] shrink-0 border-r flex flex-col min-h-0 overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)'
+            }}
+          >
+            <SidebarAssets />
+          </div>
+        )}
+
+        <main
+          className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
+          style={{ backgroundColor: 'var(--bg-canvas)' }}
+        >
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <ActiveStudioView />
+          </div>
+          <Composer />
+        </main>
+
+        {!inspectorCollapsed && (
+          <div
+            className="w-[300px] shrink-0 border-l flex flex-col min-h-0 overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)'
+            }}
+          >
+            <InspectorPanel />
+          </div>
+        )}
+      </div>
+
+      {/* Overlays */}
+      <ApiKeyModal />
+      <UsageDrawer />
+      <ToastContainer />
+    </div>
+  )
+}

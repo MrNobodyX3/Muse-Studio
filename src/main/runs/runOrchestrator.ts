@@ -1,0 +1,794 @@
+import { randomUUID } from 'node:crypto'
+import { DEFAULT_SUBFOLDER_BY_STUDIO } from '@shared/modelCatalog'
+import type {
+  ApiStatusInfo,
+  AssetRef,
+  ConnectionTestResult,
+  ModelInfo,
+  RealtimeSendRequest,
+  RealtimeStartRequest,
+  RealtimeStartResult,
+  RealtimeStopRequest,
+  RunRecord,
+  RunRequest,
+  RunStreamEvent,
+  UsageMetrics
+} from '@shared/types'
+import { MetaApiError, MetaHttpClient, type RetryInfo } from '../api/httpClient'
+import { editImages, generateImages, generateVideoWithPolling } from '../api/mediaApi'
+import { getApiStatus, syncModels, testConnection } from '../api/modelsApi'
+import { type ResolvedInputAsset, runReasoning } from '../api/reasoningApi'
+import { runSegmentation } from '../api/segmentApi'
+import { RealtimeVoiceManager, transcribeBatch } from '../api/voiceApi'
+import { calculateCostUsd } from '../pricing/costCalculator'
+import { redactSecrets } from '../security/redact'
+import { type SecretVault, SecretVaultError } from '../security/secretVault'
+import { BudgetLimitExceededError, type UsageLedger } from '../storage/usageLedger'
+import type { AssetManager } from '../workspace/assetManager'
+import type { ProjectManager } from '../workspace/projectManager'
+
+export interface RunOrchestratorDependencies {
+  secretVault: SecretVault
+  projectManager: ProjectManager
+  assetManager: AssetManager
+  usageLedger: UsageLedger
+  baseUrl?: string
+  wsBaseUrl?: string
+}
+
+export class RunOrchestrator {
+  readonly httpClient: MetaHttpClient
+  readonly realtimeManager: RealtimeVoiceManager
+  private readonly projectManager: ProjectManager
+  private readonly assetManager: AssetManager
+  private readonly usageLedger: UsageLedger
+  private readonly listeners = new Set<(event: RunStreamEvent) => void>()
+  private readonly activeControllers = new Map<string, AbortController>()
+  private readonly runsByProject = new Map<string, Map<string, RunRecord>>()
+  private readonly realtimeRunMeta = new Map<
+    string,
+    { runId: string; projectId: string; modelId: string; outputSubfolder: string }
+  >()
+  private cachedModels = new Map<string, ModelInfo>()
+
+  constructor(deps: RunOrchestratorDependencies) {
+    this.projectManager = deps.projectManager
+    this.assetManager = deps.assetManager
+    this.usageLedger = deps.usageLedger
+    this.httpClient = new MetaHttpClient({
+      baseUrl: deps.baseUrl,
+      secretProvider: deps.secretVault,
+      redact: redactSecrets,
+      beforeRequest: () => deps.usageLedger.assertWithinMonthlyBudget()
+    })
+    this.realtimeManager = new RealtimeVoiceManager(this.httpClient, deps.wsBaseUrl)
+  }
+
+  onStreamEvent(listener: (event: RunStreamEvent) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private emit(event: RunStreamEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event)
+      } catch {
+        // Ignore listener errors so one faulty consumer doesn't break runs.
+      }
+    }
+  }
+
+  private storeRun(record: RunRecord): RunRecord {
+    let bucket = this.runsByProject.get(record.projectId)
+    if (!bucket) {
+      bucket = new Map<string, RunRecord>()
+      this.runsByProject.set(record.projectId, bucket)
+    }
+    bucket.set(record.id, { ...record })
+    return record
+  }
+
+  private getModelOverride(modelId: string): ModelInfo | undefined {
+    const normalized = modelId.startsWith('meta/') ? modelId.slice(5) : modelId
+    return this.cachedModels.get(normalized)
+  }
+
+  private toSafeErrorPayload(error: unknown): { code: MetaApiError['code']; message: string; statusCode?: number } {
+    if (error instanceof SecretVaultError) {
+      return {
+        code: error.code,
+        message: redactSecrets(error.message)
+      }
+    }
+    if (error instanceof MetaApiError) {
+      return error.toPayload()
+    }
+    if (
+      error instanceof BudgetLimitExceededError ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: unknown }).code === 'BUDGET_LIMIT_EXCEEDED')
+    ) {
+      return {
+        code: 'BUDGET_LIMIT_EXCEEDED',
+        message: redactSecrets(error instanceof Error ? error.message : String(error))
+      }
+    }
+    const message = redactSecrets(error instanceof Error ? error.message : String(error))
+    return {
+      code: 'INTERNAL_ERROR',
+      message
+    }
+  }
+
+  private async resolveInputAssets(
+    projectId: string,
+    assetIds: string[]
+  ): Promise<ResolvedInputAsset[]> {
+    const resolved: ResolvedInputAsset[] = []
+    for (const assetId of assetIds) {
+      resolved.push(await this.assetManager.resolveAssetAbsolutePath(projectId, assetId))
+    }
+    return resolved
+  }
+
+  private async recordRunLedger(
+    record: RunRecord,
+    endpoint: string,
+    metrics: UsageMetrics,
+    costUsd: number,
+    note?: string
+  ): Promise<void> {
+    const projectRoot = this.projectManager.getProjectRoot(record.projectId)
+    const active = this.projectManager.getActiveProject()
+    const projectName = active?.id === record.projectId ? active.name : undefined
+    await this.usageLedger.recordUsage(
+      {
+        projectId: record.projectId,
+        projectName,
+        runId: record.id,
+        modelId: record.modelId,
+        studioMode: record.studioMode,
+        endpoint,
+        status: record.status,
+        durationMs: record.durationMs,
+        metrics,
+        costUsd,
+        inputAssetIds: record.inputAssetIds,
+        outputAssetIds: record.outputAssetIds,
+        note
+      },
+      projectRoot
+    )
+  }
+
+  // -------------------------------------------------------------------------
+  // Models & Health Helpers
+  // -------------------------------------------------------------------------
+
+  async getApiStatus(): Promise<ApiStatusInfo> {
+    return getApiStatus(this.httpClient)
+  }
+
+  async syncModels(): Promise<ModelInfo[]> {
+    const models = await syncModels(this.httpClient)
+    this.cachedModels.clear()
+    for (const m of models) {
+      this.cachedModels.set(m.id, m)
+    }
+    return models
+  }
+
+  async testConnection(): Promise<ConnectionTestResult> {
+    return testConnection(this.httpClient)
+  }
+
+  // -------------------------------------------------------------------------
+  // Run History & Cancellation
+  // -------------------------------------------------------------------------
+
+  listRuns(projectId: string): RunRecord[] {
+    const bucket = this.runsByProject.get(projectId)
+    if (!bucket) return []
+    return Array.from(bucket.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+
+  getRun(projectId: string, runId: string): RunRecord | null {
+    return this.runsByProject.get(projectId)?.get(runId) ?? null
+  }
+
+  cancelRun(runId: string): boolean {
+    const controller = this.activeControllers.get(runId)
+    if (!controller) return false
+    controller.abort()
+    this.activeControllers.delete(runId)
+    return true
+  }
+
+  cancelAll(): void {
+    for (const controller of this.activeControllers.values()) {
+      controller.abort()
+    }
+    this.activeControllers.clear()
+    this.realtimeManager.stopAll()
+  }
+
+  // -------------------------------------------------------------------------
+  // Unified Run Dispatch
+  // -------------------------------------------------------------------------
+
+  async executeRun(request: RunRequest): Promise<RunRecord> {
+    const runId = request.runId || randomUUID()
+    const now = new Date().toISOString()
+    const outputSubfolder =
+      request.outputSubfolder?.trim() || DEFAULT_SUBFOLDER_BY_STUDIO[request.studioMode]
+    const startedAtMs = Date.now()
+
+    const record: RunRecord = {
+      id: runId,
+      projectId: request.projectId,
+      studioMode: request.studioMode,
+      modelId: request.modelId,
+      prompt: request.prompt,
+      status: 'running',
+      createdAt: now,
+      updatedAt: now,
+      inputAssetIds: [...request.inputAssetIds],
+      outputAssetIds: [],
+      outputSubfolder,
+      retryCount: 0
+    }
+    this.storeRun(record)
+
+    const controller = new AbortController()
+    this.activeControllers.set(runId, controller)
+
+    const emitBase = () => ({
+      runId,
+      projectId: request.projectId,
+      studioMode: request.studioMode,
+      timestamp: new Date().toISOString()
+    })
+
+    const onRetry = (info: RetryInfo) => {
+      record.status = 'retrying'
+      record.retryCount = info.attempt
+      record.updatedAt = new Date().toISOString()
+      this.storeRun(record)
+      this.emit({
+        ...emitBase(),
+        type: 'retry',
+        status: 'retrying',
+        retryAttempt: info.attempt,
+        retryAfterMs: info.retryAfterMs,
+        message: info.message
+      })
+    }
+
+    this.emit({
+      ...emitBase(),
+      type: 'status',
+      status: 'running',
+      run: { ...record }
+    })
+
+    let endpoint = ''
+    let usage: UsageMetrics = {}
+
+    try {
+      await this.usageLedger.assertWithinMonthlyBudget()
+      const inputAssets = await this.resolveInputAssets(request.projectId, request.inputAssetIds)
+
+      if (request.studioMode === 'reasoning') {
+        record.status = 'streaming'
+        record.updatedAt = new Date().toISOString()
+        this.storeRun(record)
+        this.emit({
+          ...emitBase(),
+          type: 'status',
+          status: 'streaming',
+          run: { ...record }
+        })
+
+        let textAcc = ''
+        let reasoningAcc = ''
+        const result = await runReasoning(this.httpClient, {
+          modelId: request.modelId,
+          prompt: request.prompt,
+          params: request.reasoning,
+          assets: inputAssets,
+          signal: controller.signal,
+          onRetry,
+          onTextDelta: (delta) => {
+            textAcc += delta
+            record.outputText = textAcc
+            this.emit({
+              ...emitBase(),
+              type: 'text_delta',
+              delta
+            })
+          },
+          onReasoningDelta: (delta) => {
+            reasoningAcc += delta
+            record.reasoningText = reasoningAcc
+            this.emit({
+              ...emitBase(),
+              type: 'reasoning_delta',
+              reasoningDelta: delta
+            })
+          }
+        })
+
+        endpoint = result.endpoint
+        usage = result.usage
+        record.outputText = result.text
+        record.reasoningText = result.reasoningText || undefined
+
+        if (result.text.trim()) {
+          const saved = await this.assetManager.saveOutputText({
+            projectId: request.projectId,
+            subfolder: outputSubfolder,
+            extension: '.md',
+            content: result.text,
+            filenamePrefix: request.modelId,
+            sourceRunId: runId,
+            metadata: {
+              modelId: request.modelId,
+              prompt: request.prompt.slice(0, 300)
+            }
+          })
+          record.outputAssetIds.push(saved.id)
+          this.emit({ ...emitBase(), type: 'output_asset', asset: saved })
+        }
+      } else if (request.studioMode === 'image') {
+        const imageInputs = inputAssets.filter((item) => item.asset.modality === 'image')
+        const useEdit = request.image?.mode === 'edit' || imageInputs.length > 0
+        const result = useEdit
+          ? await editImages(this.httpClient, {
+              modelId: request.modelId,
+              prompt: request.prompt,
+              params: request.image,
+              inputImages: imageInputs,
+              signal: controller.signal,
+              onRetry
+            })
+          : await generateImages(this.httpClient, {
+              modelId: request.modelId,
+              prompt: request.prompt,
+              params: request.image,
+              signal: controller.signal,
+              onRetry
+            })
+
+        endpoint = result.endpoint
+        usage = result.usage
+
+        for (let i = 0; i < result.images.length; i++) {
+          const img = result.images[i]
+          const saved = await this.assetManager.saveOutputBinary({
+            projectId: request.projectId,
+            subfolder: outputSubfolder,
+            extension: `.${img.extension}`,
+            data: img.data,
+            mimeType: img.mimeType,
+            modality: 'image',
+            filenamePrefix: `${request.modelId}-${i + 1}`,
+            sourceRunId: runId,
+            metadata: {
+              modelId: request.modelId,
+              prompt: (img.revisedPrompt ?? request.prompt).slice(0, 300)
+            }
+          })
+          record.outputAssetIds.push(saved.id)
+          this.emit({ ...emitBase(), type: 'output_asset', asset: saved })
+        }
+      } else if (request.studioMode === 'video') {
+        record.status = 'polling'
+        this.storeRun(record)
+
+        const result = await generateVideoWithPolling(this.httpClient, {
+          modelId: request.modelId,
+          prompt: request.prompt,
+          params: request.video,
+          inputAssets,
+          signal: controller.signal,
+          onRetry,
+          onJobCreated: (jobId) => {
+            record.remoteJobId = jobId
+            record.updatedAt = new Date().toISOString()
+            this.storeRun(record)
+          },
+          onProgress: (info) => {
+            record.status = 'polling'
+            if (info.progress !== undefined) {
+              record.progress = info.progress
+            }
+            record.updatedAt = new Date().toISOString()
+            this.storeRun(record)
+            this.emit({
+              ...emitBase(),
+              type: 'progress',
+              status: 'polling',
+              progress: info.progress,
+              message: info.message
+            })
+          }
+        })
+
+        endpoint = result.endpoint
+        usage = result.usage
+
+        const saved = await this.assetManager.saveOutputBinary({
+          projectId: request.projectId,
+          subfolder: outputSubfolder,
+          extension: '.mp4',
+          data: result.videoBuffer,
+          mimeType: result.mimeType,
+          modality: 'video',
+          filenamePrefix: request.modelId,
+          sourceRunId: runId,
+          metadata: {
+            modelId: request.modelId,
+            prompt: request.prompt.slice(0, 300),
+            durationSec: result.durationSeconds
+          }
+        })
+        record.outputAssetIds.push(saved.id)
+        this.emit({ ...emitBase(), type: 'output_asset', asset: saved })
+      } else if (request.studioMode === 'voice') {
+        const audioInput = inputAssets.find((item) => item.asset.modality === 'audio')
+        if (!audioInput) {
+          throw new MetaApiError(
+            'VALIDATION_ERROR',
+            'Batch transcription requires an attached audio file.'
+          )
+        }
+
+        const result = await transcribeBatch(this.httpClient, {
+          modelId: request.modelId,
+          audioAsset: audioInput,
+          params: request.voice,
+          signal: controller.signal,
+          onRetry
+        })
+
+        endpoint = result.endpoint
+        usage = result.usage
+        record.outputText = result.text
+
+        const savedText = await this.assetManager.saveOutputText({
+          projectId: request.projectId,
+          subfolder: outputSubfolder,
+          extension: '.txt',
+          content: result.text,
+          mimeType: 'text/plain',
+          modality: 'text',
+          filenamePrefix: 'transcript',
+          sourceRunId: runId,
+          metadata: {
+            modelId: request.modelId,
+            durationSec: result.durationSeconds
+          }
+        })
+        record.outputAssetIds.push(savedText.id)
+        this.emit({ ...emitBase(), type: 'output_asset', asset: savedText })
+
+        if (result.segments && result.segments.length > 0) {
+          const savedJson = await this.assetManager.saveOutputText({
+            projectId: request.projectId,
+            subfolder: outputSubfolder,
+            extension: '.json',
+            content: JSON.stringify(result.raw, null, 2),
+            mimeType: 'application/json',
+            modality: 'json',
+            filenamePrefix: 'transcript-segments',
+            sourceRunId: runId,
+            metadata: {
+              modelId: request.modelId,
+              durationSec: result.durationSeconds
+            }
+          })
+          record.outputAssetIds.push(savedJson.id)
+          this.emit({ ...emitBase(), type: 'output_asset', asset: savedJson })
+        }
+      } else if (request.studioMode === 'segment') {
+        const mediaInput = inputAssets.find(
+          (item) => item.asset.modality === 'image' || item.asset.modality === 'video'
+        )
+        if (!mediaInput) {
+          throw new MetaApiError(
+            'VALIDATION_ERROR',
+            'Segmentation requires an attached image or video asset.'
+          )
+        }
+
+        const result = await runSegmentation(this.httpClient, {
+          modelId: request.modelId,
+          prompt: request.prompt,
+          params: request.segment,
+          sourceAsset: mediaInput,
+          signal: controller.signal,
+          onRetry
+        })
+
+        endpoint = result.endpoint
+        usage = result.usage
+
+        const savedJson = await this.assetManager.saveOutputText({
+          projectId: request.projectId,
+          subfolder: outputSubfolder,
+          extension: '.json',
+          content: JSON.stringify(result.payload, null, 2),
+          mimeType: 'application/json',
+          modality: 'json',
+          filenamePrefix: 'segmentation',
+          sourceRunId: runId,
+          metadata: {
+            modelId: request.modelId,
+            prompt: request.prompt.slice(0, 200)
+          }
+        })
+        record.outputAssetIds.push(savedJson.id)
+        this.emit({ ...emitBase(), type: 'output_asset', asset: savedJson })
+
+        // Save any inline base64 masks returned by SAM 3.1 as PNG assets.
+        for (let i = 0; i < result.payload.segments.length; i++) {
+          const seg = result.payload.segments[i]
+          if (!seg.maskBase64) continue
+          const cleaned = seg.maskBase64.replace(/^data:image\/\w+;base64,/i, '')
+          const maskAsset: AssetRef = await this.assetManager.saveOutputBinary({
+            projectId: request.projectId,
+            subfolder: outputSubfolder,
+            extension: '.png',
+            data: Buffer.from(cleaned, 'base64'),
+            mimeType: 'image/png',
+            modality: 'mask',
+            filenamePrefix: `mask-${i + 1}`,
+            sourceRunId: runId,
+            metadata: {
+              modelId: request.modelId,
+              label: seg.label
+            }
+          })
+          record.outputAssetIds.push(maskAsset.id)
+          this.emit({ ...emitBase(), type: 'output_asset', asset: maskAsset })
+        }
+      }
+
+      const durationMs = Math.max(0, Date.now() - startedAtMs)
+      const costUsd = calculateCostUsd(
+        request.modelId,
+        usage,
+        this.getModelOverride(request.modelId)
+      )
+
+      record.status = 'completed'
+      record.durationMs = durationMs
+      record.completedAt = new Date().toISOString()
+      record.updatedAt = record.completedAt
+      record.usage = usage
+      record.costUsd = costUsd
+      record.endpoint = endpoint
+      record.progress = 100
+      this.storeRun(record)
+
+      this.emit({
+        ...emitBase(),
+        type: 'usage',
+        usage,
+        costUsd
+      })
+      await this.recordRunLedger(record, endpoint, usage, costUsd)
+
+      this.emit({
+        ...emitBase(),
+        type: 'completed',
+        status: 'completed',
+        usage,
+        costUsd,
+        run: { ...record }
+      })
+      return record
+    } catch (error) {
+      const safeError = this.toSafeErrorPayload(error)
+      const durationMs = Math.max(0, Date.now() - startedAtMs)
+      const isCancelled = safeError.code === 'CANCELLED'
+
+      record.status = isCancelled ? 'cancelled' : 'failed'
+      record.durationMs = durationMs
+      record.completedAt = new Date().toISOString()
+      record.updatedAt = record.completedAt
+      record.error = isCancelled ? undefined : safeError
+      record.endpoint = endpoint || undefined
+      this.storeRun(record)
+
+      this.emit({
+        ...emitBase(),
+        type: isCancelled ? 'cancelled' : 'error',
+        status: record.status,
+        error: isCancelled ? undefined : safeError,
+        message: safeError.message,
+        run: { ...record }
+      })
+      return record
+    } finally {
+      this.activeControllers.delete(runId)
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Realtime Voice / ASR Sessions
+  // -------------------------------------------------------------------------
+
+  async startRealtime(request: RealtimeStartRequest): Promise<RealtimeStartResult> {
+    await this.usageLedger.assertWithinMonthlyBudget()
+    const runId = randomUUID()
+    const outputSubfolder = request.outputSubfolder?.trim() || DEFAULT_SUBFOLDER_BY_STUDIO.voice
+    const now = new Date().toISOString()
+
+    const record: RunRecord = {
+      id: runId,
+      projectId: request.projectId,
+      studioMode: 'voice',
+      modelId: request.modelId,
+      prompt: request.mode === 'realtime_voice' ? 'Realtime voice session' : 'Realtime ASR session',
+      status: 'running',
+      createdAt: now,
+      updatedAt: now,
+      inputAssetIds: [],
+      outputAssetIds: [],
+      outputSubfolder,
+      endpoint: request.mode === 'realtime_voice' ? '/v1/voice/realtime' : '/v1/asr/realtime'
+    }
+    this.storeRun(record)
+
+    const result = await this.realtimeManager.startSession(request, runId, outputSubfolder, {
+      onState: (state, message) => {
+        this.emit({
+          runId,
+          projectId: request.projectId,
+          studioMode: 'voice',
+          type: 'realtime_state',
+          timestamp: new Date().toISOString(),
+          sessionId: request.sessionId,
+          message,
+          status: state === 'connected' ? 'streaming' : state === 'connecting' ? 'running' : 'completed'
+        })
+      },
+      onTranscript: ({ text, speaker, isFinal }) => {
+        this.emit({
+          runId,
+          projectId: request.projectId,
+          studioMode: 'voice',
+          type: 'realtime_transcript',
+          timestamp: new Date().toISOString(),
+          delta: text,
+          speaker,
+          isFinal
+        })
+      },
+      onAudio: ({ audioBase64, mimeType }) => {
+        this.emit({
+          runId,
+          projectId: request.projectId,
+          studioMode: 'voice',
+          type: 'realtime_audio',
+          timestamp: new Date().toISOString(),
+          audioBase64,
+          mimeType
+        })
+      },
+      onError: (err) => {
+        this.emit({
+          runId,
+          projectId: request.projectId,
+          studioMode: 'voice',
+          type: 'error',
+          timestamp: new Date().toISOString(),
+          error: err.toPayload(),
+          message: err.message
+        })
+      },
+      onClose: (summary) => {
+        void this.finalizeRealtimeRun(summary)
+      }
+    })
+
+    this.realtimeRunMeta.set(result.sessionId, {
+      runId,
+      projectId: request.projectId,
+      modelId: request.modelId,
+      outputSubfolder
+    })
+    return result
+  }
+
+  private async finalizeRealtimeRun(summary: {
+    sessionId: string
+    runId: string
+    durationSeconds: number
+    transcript: string
+    endpoint: string
+  }): Promise<void> {
+    const meta = this.realtimeRunMeta.get(summary.sessionId)
+    this.realtimeRunMeta.delete(summary.sessionId)
+    if (!meta) return
+
+    const record = this.getRun(meta.projectId, meta.runId)
+    if (!record) return
+
+    const usage: UsageMetrics = {
+      audioSeconds: summary.durationSeconds,
+      audioMinutes: summary.durationSeconds / 60
+    }
+    const costUsd = calculateCostUsd(
+      meta.modelId,
+      usage,
+      this.getModelOverride(meta.modelId)
+    )
+
+    if (summary.transcript.trim()) {
+      try {
+        const saved = await this.assetManager.saveOutputText({
+          projectId: meta.projectId,
+          subfolder: meta.outputSubfolder,
+          extension: '.txt',
+          content: summary.transcript,
+          mimeType: 'text/plain',
+          modality: 'text',
+          filenamePrefix: 'realtime-transcript',
+          sourceRunId: meta.runId,
+          metadata: {
+            modelId: meta.modelId,
+            durationSec: summary.durationSeconds
+          }
+        })
+        record.outputAssetIds.push(saved.id)
+        this.emit({
+          runId: meta.runId,
+          projectId: meta.projectId,
+          studioMode: 'voice',
+          type: 'output_asset',
+          timestamp: new Date().toISOString(),
+          asset: saved
+        })
+      } catch {
+        // Ignore save errors on session close
+      }
+    }
+
+    record.status = 'completed'
+    record.durationMs = Math.round(summary.durationSeconds * 1000)
+    record.completedAt = new Date().toISOString()
+    record.updatedAt = record.completedAt
+    record.outputText = summary.transcript || undefined
+    record.usage = usage
+    record.costUsd = costUsd
+    this.storeRun(record)
+
+    await this.recordRunLedger(record, summary.endpoint, usage, costUsd, 'Realtime session')
+    this.emit({
+      runId: meta.runId,
+      projectId: meta.projectId,
+      studioMode: 'voice',
+      type: 'completed',
+      timestamp: new Date().toISOString(),
+      status: 'completed',
+      usage,
+      costUsd,
+      run: { ...record }
+    })
+  }
+
+  sendRealtime(request: RealtimeSendRequest): boolean {
+    return this.realtimeManager.send(request)
+  }
+
+  stopRealtime(request: RealtimeStopRequest): boolean {
+    return this.realtimeManager.stopSession(request.sessionId)
+  }
+}

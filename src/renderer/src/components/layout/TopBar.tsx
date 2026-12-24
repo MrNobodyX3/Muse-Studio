@@ -1,0 +1,181 @@
+import {
+  AudioLines,
+  Brain,
+  Clapperboard,
+  Image as ImageIcon,
+  KeyRound,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Scan,
+  Sparkles,
+  Sun
+} from 'lucide-react'
+import type { StudioMode } from '@shared/types'
+import { useAppStore } from '../../store/useAppStore'
+import { ProjectSwitcher } from '../projects/ProjectSwitcher'
+import { UsagePill } from '../usage/UsagePill'
+
+interface StudioTab {
+  id: StudioMode
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}
+
+const STUDIO_TABS: StudioTab[] = [
+  { id: 'reasoning', label: 'Reasoning', icon: Brain },
+  { id: 'image', label: 'Image', icon: ImageIcon },
+  { id: 'video', label: 'Video', icon: Clapperboard },
+  { id: 'voice', label: 'Voice', icon: AudioLines },
+  { id: 'segment', label: 'Segment', icon: Scan }
+]
+
+export function TopBar() {
+  const activeStudio = useAppStore((s) => s.activeStudio)
+  const setActiveStudio = useAppStore((s) => s.setActiveStudio)
+  const keyStatus = useAppStore((s) => s.keyStatus)
+  const setApiKeyModalOpen = useAppStore((s) => s.setApiKeyModalOpen)
+  const theme = useAppStore((s) => s.theme)
+  const toggleTheme = useAppStore((s) => s.toggleTheme)
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
+  const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed)
+  const inspectorCollapsed = useAppStore((s) => s.inspectorCollapsed)
+  const setInspectorCollapsed = useAppStore((s) => s.setInspectorCollapsed)
+
+  return (
+    <header
+      className="h-12 shrink-0 border-b px-3 flex items-center justify-between gap-2 select-none"
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-subtle)'
+      }}
+    >
+      {/* Left: Sidebar Toggle + Brand + Project Switcher */}
+      <div className="flex items-center gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={() => void setSidebarCollapsed(!sidebarCollapsed)}
+          title={sidebarCollapsed ? 'Show sidebar (Ctrl+B)' : 'Hide sidebar (Ctrl+B)'}
+          className="h-8 w-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0"
+          style={{
+            color: sidebarCollapsed ? 'var(--text-muted)' : 'var(--text-secondary)',
+            backgroundColor: sidebarCollapsed ? 'transparent' : 'var(--bg-elevated)'
+          }}
+        >
+          <PanelLeft className="w-4 h-4" />
+        </button>
+
+        <div className="flex items-center gap-2 shrink-0 pr-1">
+          <div
+            className="w-7 h-7 rounded-lg flex items-center justify-center"
+            style={{
+              background: 'linear-gradient(135deg, #0064E0 0%, #0081FB 60%, #00C6FF 100%)',
+              boxShadow: '0 2px 10px rgba(0, 129, 251, 0.3)'
+            }}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-white" />
+          </div>
+          <span
+            className="hidden sm:inline text-sm font-semibold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Muse Studio
+          </span>
+        </div>
+
+        <ProjectSwitcher />
+      </div>
+
+      {/* Center: 5 Studio Tabs */}
+      <nav
+        className="flex items-center gap-0.5 p-0.5 rounded-xl border shrink-0"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderColor: 'var(--border-subtle)'
+        }}
+        aria-label="Studio modes"
+      >
+        {STUDIO_TABS.map((tab) => {
+          const Icon = tab.icon
+          const active = activeStudio === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveStudio(tab.id)}
+              className="flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                color: active ? '#FFFFFF' : 'var(--text-secondary)'
+              }}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{tab.label}</span>
+            </button>
+          )
+        })}
+      </nav>
+
+      {/* Right: Usage Pill + API Key Status + Theme Toggle + Inspector Toggle */}
+      <div className="flex items-center gap-2 shrink-0">
+        <UsagePill />
+
+        <button
+          type="button"
+          onClick={() => setApiKeyModalOpen(true)}
+          className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: keyStatus.configured
+              ? 'rgba(16, 185, 129, 0.35)'
+              : 'rgba(245, 158, 11, 0.4)',
+            color: 'var(--text-primary)'
+          }}
+          title="Configure hidden write-only Meta Model API key"
+        >
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{
+              backgroundColor: keyStatus.configured
+                ? 'var(--status-success)'
+                : keyStatus.state === 'corrupted'
+                  ? 'var(--status-error)'
+                  : 'var(--status-warning)'
+            }}
+          />
+          <KeyRound className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+          <span className="hidden lg:inline">
+            {keyStatus.configured ? 'Key Configured' : 'Set API Key'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void toggleTheme()}
+          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="h-8 w-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)'
+          }}
+        >
+          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void setInspectorCollapsed(!inspectorCollapsed)}
+          title={inspectorCollapsed ? 'Show inspector (Ctrl+I)' : 'Hide inspector (Ctrl+I)'}
+          className="h-8 w-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0"
+          style={{
+            color: inspectorCollapsed ? 'var(--text-muted)' : 'var(--text-secondary)',
+            backgroundColor: inspectorCollapsed ? 'transparent' : 'var(--bg-elevated)'
+          }}
+        >
+          <PanelRight className="w-4 h-4" />
+        </button>
+      </div>
+    </header>
+  )
+}

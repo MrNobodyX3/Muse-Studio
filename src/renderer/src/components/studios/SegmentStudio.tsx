@@ -1,0 +1,345 @@
+import { useMemo, useRef, useState, type MouseEvent } from 'react'
+import {
+  Crosshair,
+  Plus,
+  Save,
+  Scan,
+  SquareDashedMousePointer,
+  Trash2
+} from 'lucide-react'
+import type { AssetRef, SegmentBoxPrompt, SegmentPointPrompt } from '@shared/types'
+import { useAppStore } from '../../store/useAppStore'
+
+type DrawTool = 'pos_point' | 'neg_point' | 'box'
+
+export function SegmentStudio() {
+  const activeProject = useAppStore((s) => s.activeProject)
+  const attachedInputs = useAppStore((s) => s.attachedInputs)
+  const assets = useAppStore((s) => s.assets)
+  const runs = useAppStore((s) => s.runs)
+  const segmentParams = useAppStore((s) => s.segmentParams)
+
+  const updateSegmentParams = useAppStore((s) => s.updateSegmentParams)
+  const attachInput = useAppStore((s) => s.attachInput)
+  const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
+
+  const [tool, setTool] = useState<DrawTool>('pos_point')
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null)
+  const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null)
+
+  const sourceImage = useMemo(
+    () =>
+      attachedInputs.find((a) => a.modality === 'image') ??
+      assets.find((a) => a.modality === 'image') ??
+      null,
+    [attachedInputs, assets]
+  )
+
+  const segmentRuns = useMemo(
+    () =>
+      runs
+        .filter((r) => r.studioMode === 'segment')
+        .slice()
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [runs]
+  )
+
+  const assetMap = useMemo(() => {
+    const map = new Map<string, AssetRef>()
+    for (const a of assets) map.set(a.id, a)
+    return map
+  }, [assets])
+
+  const getRelativeCoords = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+    return { x, y }
+  }
+
+  const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    if (!sourceImage) return
+    const pt = getRelativeCoords(e)
+    if (tool === 'box') {
+      setDragStart(pt)
+      setDragCurrent(pt)
+    } else {
+      const point: SegmentPointPrompt = {
+        x: Math.round(pt.x * 1000) / 1000,
+        y: Math.round(pt.y * 1000) / 1000,
+        label: tool === 'pos_point' ? 1 : 0
+      }
+      updateSegmentParams({
+        points: [...(segmentParams.points ?? []), point]
+      })
+    }
+  }
+
+  const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
+    if (tool !== 'box' || !dragStart) return
+    setDragCurrent(getRelativeCoords(e))
+  }
+
+  const handleMouseUp = () => {
+    if (tool !== 'box' || !dragStart || !dragCurrent) return
+    const x1 = Math.min(dragStart.x, dragCurrent.x)
+    const y1 = Math.min(dragStart.y, dragCurrent.y)
+    const x2 = Math.max(dragStart.x, dragCurrent.x)
+    const y2 = Math.max(dragStart.y, dragCurrent.y)
+    if (x2 - x1 > 0.01 && y2 - y1 > 0.01) {
+      const box: SegmentBoxPrompt = {
+        x1: Math.round(x1 * 1000) / 1000,
+        y1: Math.round(y1 * 1000) / 1000,
+        x2: Math.round(x2 * 1000) / 1000,
+        y2: Math.round(y2 * 1000) / 1000
+      }
+      updateSegmentParams({
+        boxes: [...(segmentParams.boxes ?? []), box]
+      })
+    }
+    setDragStart(null)
+    setDragCurrent(null)
+  }
+
+  const points = segmentParams.points ?? []
+  const boxes = segmentParams.boxes ?? []
+
+  return (
+    <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+      {!activeProject ? (
+        <div className="h-full flex flex-col items-center justify-center text-center gap-2">
+          <Scan className="w-10 h-10" style={{ color: 'var(--status-streaming)' }} />
+          <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+            Segmentation Studio (SAM 3.1)
+          </h2>
+          <p className="text-xs max-w-md" style={{ color: 'var(--text-muted)' }}>
+            Open a project folder and attach an image or video frame to detect, segment, and track
+            objects using text, point, or box prompts.
+          </p>
+        </div>
+      ) : (
+        <div className="max-w-4xl mx-auto space-y-5">
+          {/* Canvas Toolbar */}
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: 'pos_point', label: '+ Point', icon: Crosshair, color: 'var(--status-success)' },
+                  { id: 'neg_point', label: '- Point', icon: Crosshair, color: 'var(--status-error)' },
+                  { id: 'box', label: 'Box', icon: SquareDashedMousePointer, color: 'var(--accent-sky)' }
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon
+                const active = tool === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTool(item.id)}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                      color: active ? item.color : 'var(--text-secondary)'
+                    }}
+                  >
+                    <Icon className="w-3.5 h-3.5" style={{ color: item.color }} />
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+              <span style={{ color: 'var(--text-muted)' }}>
+                {points.length} pts · {boxes.length} boxes
+              </span>
+              {(points.length > 0 || boxes.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => updateSegmentParams({ points: [], boxes: [] })}
+                  className="flex items-center gap-1 px-2 py-1 rounded border cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)'
+                  }}
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Image Canvas */}
+          {!sourceImage ? (
+            <div
+              className="rounded-xl border border-dashed p-12 text-center space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)'
+              }}
+            >
+              <Scan className="w-9 h-9 mx-auto" style={{ color: 'var(--text-muted)' }} />
+              <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                Attach an image from References or Outputs to start segmenting
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Hover any image in the left sidebar and click <strong>Use as Input (+)</strong>.
+              </p>
+            </div>
+          ) : (
+            <div
+              className="relative rounded-xl border overflow-hidden select-none"
+              style={{
+                backgroundColor: 'var(--bg-input)',
+                borderColor: 'var(--border-strong)',
+                cursor: tool === 'box' ? 'crosshair' : 'cell'
+              }}
+              onMouseDown={handleMouseDown}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onMouseLeave={handleMouseUp}
+            >
+              <img
+                ref={imgRef}
+                src={sourceImage.url}
+                alt={sourceImage.filename}
+                draggable={false}
+                className="w-full max-h-[480px] object-contain block mx-auto"
+              />
+
+              {/* Box Prompt Overlays */}
+              {boxes.map((box, i) => (
+                <div
+                  key={`box-${i}`}
+                  className="absolute pointer-events-none border-2 rounded-sm"
+                  style={{
+                    left: `${box.x1 * 100}%`,
+                    top: `${box.y1 * 100}%`,
+                    width: `${(box.x2 - box.x1) * 100}%`,
+                    height: `${(box.y2 - box.y1) * 100}%`,
+                    borderColor: 'var(--accent-sky)',
+                    backgroundColor: 'rgba(0, 129, 251, 0.14)'
+                  }}
+                />
+              ))}
+
+              {/* Active Drag Box */}
+              {dragStart && dragCurrent && (
+                <div
+                  className="absolute pointer-events-none border-2 border-dashed"
+                  style={{
+                    left: `${Math.min(dragStart.x, dragCurrent.x) * 100}%`,
+                    top: `${Math.min(dragStart.y, dragCurrent.y) * 100}%`,
+                    width: `${Math.abs(dragCurrent.x - dragStart.x) * 100}%`,
+                    height: `${Math.abs(dragCurrent.y - dragStart.y) * 100}%`,
+                    borderColor: 'var(--accent-sky)',
+                    backgroundColor: 'rgba(0, 129, 251, 0.1)'
+                  }}
+                />
+              )}
+
+              {/* Point Prompt Overlays */}
+              {points.map((pt, i) => (
+                <div
+                  key={`pt-${i}`}
+                  className="absolute pointer-events-none w-3.5 h-3.5 -ml-1.5 -mt-1.5 rounded-full border-2 border-white shadow"
+                  style={{
+                    left: `${pt.x * 100}%`,
+                    top: `${pt.y * 100}%`,
+                    backgroundColor: pt.label === 1 ? 'var(--status-success)' : 'var(--status-error)'
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Recent Segmentation Outputs */}
+          {segmentRuns.length > 0 && (
+            <div className="space-y-3">
+              <h3
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Segmentation Outputs ({segmentRuns.length})
+              </h3>
+              {segmentRuns.map((run) => {
+                const outAssets = run.outputAssetIds
+                  .map((id) => assetMap.get(id))
+                  .filter((a): a is AssetRef => Boolean(a))
+                return (
+                  <div
+                    key={run.id}
+                    className="rounded-xl border p-4 space-y-2.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)'
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {run.prompt || 'Geometric prompt'}
+                      </span>
+                      <span className="font-mono tabular-nums" style={{ color: 'var(--status-success)' }}>
+                        {run.costUsd !== undefined ? `$${run.costUsd.toFixed(4)}` : ''}
+                      </span>
+                    </div>
+                    {run.outputText && (
+                      <pre
+                        className="text-[11px] font-mono p-2.5 rounded-lg border max-h-48 overflow-auto whitespace-pre-wrap"
+                        style={{
+                          backgroundColor: 'var(--bg-input)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)'
+                        }}
+                      >
+                        {run.outputText}
+                      </pre>
+                    )}
+                    {outAssets.length > 0 && (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {outAssets.map((out) => (
+                          <div key={out.id} className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => attachInput(out)}
+                              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                borderColor: 'var(--accent-border)',
+                                color: 'var(--accent-sky)'
+                              }}
+                            >
+                              <Plus className="w-3 h-3" />
+                              Use {out.filename}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void promoteOutputToReference(out.id)}
+                              className="p-1 rounded border cursor-pointer"
+                              title="Save to References"
+                              style={{
+                                backgroundColor: 'var(--bg-elevated)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)'
+                              }}
+                            >
+                              <Save className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

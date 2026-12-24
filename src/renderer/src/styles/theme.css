@@ -1,0 +1,264 @@
+@import "tailwindcss";
+
+@theme {
+  --color-meta-blue: #0064E0;
+  --color-meta-blue-hover: #0467DF;
+  --color-meta-sky: #0081FB;
+  --color-meta-cyan: #00C6FF;
+
+  --font-sans: "Optimistic VF", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Dark-first Meta Astryx / dev.meta.ai design tokens */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #0B0E14;
+  --bg-surface: #12161F;
+  --bg-elevated: #1A202C;
+  --bg-hover: #212938;
+  --bg-input: #0F141D;
+
+  --border-subtle: #242D3D;
+  --border-strong: #334155;
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+
+  --accent-primary: #0064E0;
+  --accent-primary-hover: #0467DF;
+  --accent-sky: #0081FB;
+  --accent-cyan: #00C6FF;
+  --accent-soft: rgba(0, 100, 224, 0.16);
+  --accent-border: rgba(0, 129, 251, 0.38);
+
+  --status-success: #10B981;
+  --status-success-soft: rgba(16, 185, 129, 0.14);
+  --status-warning: #F59E0B;
+  --status-warning-soft: rgba(245, 158, 11, 0.14);
+  --status-streaming: #06B6D4;
+  --status-streaming-soft: rgba(6, 182, 212, 0.14);
+  --status-error: #EF4444;
+  --status-error-soft: rgba(239, 68, 68, 0.14);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.6);
+
+  --scrollbar-track: #0B0E14;
+  --scrollbar-thumb: #2A3446;
+  --scrollbar-thumb-hover: #3B4962;
+}
+
+/* Light Mode Tokens (Meta / Astryx) */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F1F4F7;
+  --bg-elevated: #FFFFFF;
+  --bg-hover: #E7ECF1;
+  --bg-input: #FFFFFF;
+
+  --border-subtle: #DEE3E9;
+  --border-strong: #CBD2D9;
+
+  --text-primary: #1C2B33;
+  --text-secondary: #5D6C7B;
+  --text-muted: #8A8D91;
+
+  --accent-primary: #0064E0;
+  --accent-primary-hover: #0467DF;
+  --accent-sky: #0081FB;
+  --accent-cyan: #0099CC;
+  --accent-soft: rgba(0, 100, 224, 0.09);
+  --accent-border: rgba(0, 100, 224, 0.3);
+
+  --status-success: #059669;
+  --status-success-soft: rgba(5, 150, 105, 0.1);
+  --status-warning: #D97706;
+  --status-warning-soft: rgba(217, 119, 6, 0.1);
+  --status-streaming: #0891B2;
+  --status-streaming-soft: rgba(8, 145, 178, 0.1);
+  --status-error: #DC2626;
+  --status-error-soft: rgba(220, 38, 38, 0.1);
+
+  --shadow-sm: 0 1px 2px rgba(28, 43, 51, 0.06);
+  --shadow-md: 0 8px 24px rgba(28, 43, 51, 0.1);
+  --shadow-lg: 0 20px 50px rgba(28, 43, 51, 0.16);
+
+  --scrollbar-track: #F1F4F7;
+  --scrollbar-thumb: #C6CED6;
+  --scrollbar-thumb-hover: #9AA6B2;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+  }
+
+  * {
+    border-color: var(--border-subtle);
+  }
+}
+
+/* Tabular numerals for cost, tokens, duration, and progress counters */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Subtle selection styling */
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+/* Utility helpers bound to theme tokens */
+.surface-canvas {
+  background-color: var(--bg-canvas);
+}
+
+.surface-panel {
+  background-color: var(--bg-surface);
+}
+
+.surface-elevated {
+  background-color: var(--bg-elevated);
+}
+
+.border-subtle {
+  border-color: var(--border-subtle);
+}
+
+.border-strong {
+  border-color: var(--border-strong);
+}
+
+.text-primary {
+  color: var(--text-primary);
+}
+
+.text-secondary {
+  color: var(--text-secondary);
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+/* Markdown prose polish for ReasoningStudio */
+.muse-markdown {
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  line-height: 1.62;
+}
+
+.muse-markdown p {
+  margin: 0.5rem 0;
+}
+
+.muse-markdown p:first-child {
+  margin-top: 0;
+}
+
+.muse-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.muse-markdown pre {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.5rem;
+  padding: 0.75rem 0.9rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  margin: 0.65rem 0;
+}
+
+.muse-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  background-color: var(--bg-hover);
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+}
+
+.muse-markdown pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.muse-markdown ul,
+.muse-markdown ol {
+  padding-left: 1.35rem;
+  margin: 0.5rem 0;
+}
+
+.muse-markdown li {
+  margin: 0.2rem 0;
+}
+
+.muse-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.65rem 0;
+  font-size: 0.85rem;
+}
+
+.muse-markdown th,
+.muse-markdown td {
+  border: 1px solid var(--border-subtle);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+
+.muse-markdown th {
+  background-color: var(--bg-elevated);
+  font-weight: 600;
+}
+
+@keyframes muse-pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.92); }
+}
+
+.animate-pulse-dot {
+  animation: muse-pulse-dot 1.4s ease-in-out infinite;
+}
