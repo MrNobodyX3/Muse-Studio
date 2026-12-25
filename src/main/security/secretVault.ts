@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import path from 'path'
 import type { ApiKeyStatus, IpcErrorCode } from '../../shared/types'
 import { redactError } from './redact'
+import { withFileLock } from '../storage/atomicJson'
 
 const MIN_KEY_LENGTH = 8
 const MAX_KEY_LENGTH = 4096
@@ -234,8 +235,10 @@ export class SecretVault {
     const encrypted = storage.encryptString(trimmed)
     const updatedAt = new Date().toISOString()
 
-    await writeFileAtomic(keyPath, encrypted)
-    await writeFileAtomic(metaPath, JSON.stringify({ updatedAt } satisfies SecretMetadata, null, 2))
+    await withFileLock(keyPath, async () => {
+      await writeFileAtomic(keyPath, encrypted)
+      await writeFileAtomic(metaPath, JSON.stringify({ updatedAt } satisfies SecretMetadata, null, 2))
+    })
 
     return {
       configured: true,
@@ -250,8 +253,10 @@ export class SecretVault {
    */
   async clearKey(): Promise<ApiKeyStatus> {
     const { keyPath, metaPath } = await this.getPaths()
-    await rm(keyPath, { force: true })
-    await rm(metaPath, { force: true })
+    await withFileLock(keyPath, async () => {
+      await rm(keyPath, { force: true })
+      await rm(metaPath, { force: true })
+    })
 
     const storage = await this.resolveStorage()
     if (!storage.isEncryptionAvailable()) {

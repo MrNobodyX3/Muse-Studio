@@ -69,6 +69,24 @@ async function writeJsonAtomicUnlocked<T>(filePath: string, data: T): Promise<vo
   }
 }
 
+async function readFileWithWindowsRetry(filePath: string, maxAttempts = 4): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readFile(filePath, 'utf8')
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? (err as { code?: unknown }).code
+          : undefined
+      const isTransient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+      if (!isTransient || attempt >= maxAttempts - 1) {
+        throw err
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15 * Math.pow(2, attempt)))
+    }
+  }
+}
+
 async function readJsonFileUnlocked<T>(
   filePath: string,
   fallback: T,
@@ -76,9 +94,16 @@ async function readJsonFileUnlocked<T>(
 ): Promise<T> {
   let raw: string
   try {
-    raw = await readFile(filePath, 'utf8')
-  } catch {
-    return fallback
+    raw = await readFileWithWindowsRetry(filePath)
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? (err as { code?: unknown }).code
+        : undefined
+    if (code === 'ENOENT') {
+      return fallback
+    }
+    throw err
   }
 
   try {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { META_WS_BASE_URL } from '@shared/modelCatalog'
 import type {
   RealtimeSendRequest,
@@ -11,6 +11,7 @@ import { MetaApiError, MetaHttpClient, mapErrorToMetaApiError, type RetryInfo } 
 import type { ResolvedInputAsset } from './reasoningApi'
 
 const MAX_BATCH_AUDIO_BYTES = 32 * 1024 * 1024 // 32 MB per META_API_RESEARCH.md
+const WS_CONNECT_TIMEOUT_MS = 15_000
 
 export interface TranscribeBatchOptions {
   modelId: string
@@ -42,6 +43,13 @@ export async function transcribeBatch(
   options: TranscribeBatchOptions
 ): Promise<TranscribeBatchResult> {
   const { asset, absolutePath } = options.audioAsset
+  const fileInfo = await stat(absolutePath)
+  if (fileInfo.size > MAX_BATCH_AUDIO_BYTES) {
+    throw new MetaApiError(
+      'VALIDATION_ERROR',
+      `Audio file "${asset.filename}" exceeds the 32 MB batch transcription limit.`
+    )
+  }
   const buffer = await readFile(absolutePath)
   if (buffer.byteLength > MAX_BATCH_AUDIO_BYTES) {
     throw new MetaApiError(
@@ -162,21 +170,40 @@ export class RealtimeVoiceManager {
     callbacks: RealtimeSessionCallbacks
   ): Promise<{ sessionId: string; runId: string; state: 'connecting' | 'connected' }> {
     const sessionId = request.sessionId || randomUUID()
+    if (this.sessions.has(sessionId)) {
+      throw new MetaApiError(
+        'CONFLICT',
+        `A realtime session with id "${sessionId}" is already active.`
+      )
+    }
     const endpointPath =
       request.mode === 'realtime_voice' ? '/voice/realtime' : '/asr/realtime'
     const wsUrl = `${this.wsBaseUrl}${endpointPath}`
 
     callbacks.onState('connecting', `Connecting to ${endpointPath}...`)
 
+    let sessionRef: ActiveRealtimeSession | undefined
+
     // Obtain API key strictly inside main process and pass in the initial JSON handshake frame.
     const ws = await this.client.secretProvider.withApiKey(async (apiKey) => {
       return new Promise<WebSocket>((resolve, reject) => {
         const socket = new WebSocket(wsUrl)
         let settled = false
+        const connectTimeout = setTimeout(() => {
+          if (settled) return
+          settled = true
+          try {
+            socket.close()
+          } catch {
+            // Ignore close error
+          }
+          reject(new MetaApiError('NETWORK_ERROR', `WebSocket connection timed out for ${endpointPath}.`))
+        }, WS_CONNECT_TIMEOUT_MS)
 
         const openHandler = () => {
           if (settled) return
           settled = true
+          clearTimeout(connectTimeout)
           // Handshake frame with credentials per Meta Model API WebSocket docs.
           const handshake: Record<string, unknown> = {
             type: 'session.start',
@@ -198,13 +225,36 @@ export class RealtimeVoiceManager {
         }
 
         const errorHandler = () => {
-          if (settled) return
+          if (settled) {
+            if (sessionRef && !sessionRef.closed) {
+              callbacks.onError(
+                new MetaApiError('NETWORK_ERROR', `WebSocket error on ${sessionRef.endpoint}.`)
+              )
+            }
+            return
+          }
           settled = true
+          clearTimeout(connectTimeout)
           reject(new MetaApiError('NETWORK_ERROR', `WebSocket connection failed for ${endpointPath}.`))
         }
 
+        const messageHandler = (event: MessageEvent) => {
+          if (sessionRef) {
+            this.handleMessage(sessionRef, event.data)
+          }
+        }
+
+        const closeHandler = () => {
+          clearTimeout(connectTimeout)
+          if (sessionRef) {
+            this.finalizeSession(sessionRef)
+          }
+        }
+
         socket.addEventListener('open', openHandler, { once: true })
-        socket.addEventListener('error', errorHandler, { once: true })
+        socket.addEventListener('error', errorHandler)
+        socket.addEventListener('message', messageHandler)
+        socket.addEventListener('close', closeHandler)
       })
     })
 
@@ -222,22 +272,13 @@ export class RealtimeVoiceManager {
       closed: false,
       callbacks
     }
+    sessionRef = session
     this.sessions.set(sessionId, session)
 
-    ws.addEventListener('message', (event) => {
-      this.handleMessage(session, event.data)
-    })
-
-    ws.addEventListener('error', () => {
-      if (session.closed) return
-      callbacks.onError(
-        new MetaApiError('NETWORK_ERROR', `WebSocket error on ${session.endpoint}.`)
-      )
-    })
-
-    ws.addEventListener('close', () => {
+    if (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
       this.finalizeSession(session)
-    })
+      return { sessionId, runId, state: 'connecting' }
+    }
 
     callbacks.onState('connected', `Connected to ${session.endpoint}.`)
     return { sessionId, runId, state: 'connected' }
@@ -299,40 +340,45 @@ export class RealtimeVoiceManager {
       return false
     }
 
-    if (request.type === 'audio_chunk' && request.audioBase64) {
-      session.ws.send(
-        JSON.stringify({
-          type: 'input_audio_buffer.append',
-          audio: request.audioBase64,
-          ...(request.mimeType ? { mime_type: request.mimeType } : {})
-        })
-      )
-      return true
-    }
+    try {
+      if (request.type === 'audio_chunk' && request.audioBase64) {
+        session.ws.send(
+          JSON.stringify({
+            type: 'input_audio_buffer.append',
+            audio: request.audioBase64,
+            ...(request.mimeType ? { mime_type: request.mimeType } : {})
+          })
+        )
+        return true
+      }
 
-    if (request.type === 'text' && request.text !== undefined) {
-      session.ws.send(
-        JSON.stringify({
-          type: 'conversation.item.create',
-          text: request.text
-        })
-      )
-      return true
-    }
+      if (request.type === 'text' && request.text !== undefined) {
+        session.ws.send(
+          JSON.stringify({
+            type: 'conversation.item.create',
+            text: request.text
+          })
+        )
+        return true
+      }
 
-    if (request.type === 'commit') {
-      session.ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }))
-      return true
-    }
+      if (request.type === 'commit') {
+        session.ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }))
+        return true
+      }
 
-    if (request.type === 'config' && request.config) {
-      session.ws.send(
-        JSON.stringify({
-          type: 'session.update',
-          ...request.config
-        })
-      )
-      return true
+      if (request.type === 'config' && request.config) {
+        session.ws.send(
+          JSON.stringify({
+            type: 'session.update',
+            ...request.config
+          })
+        )
+        return true
+      }
+    } catch (err) {
+      session.callbacks.onError(mapErrorToMetaApiError(err, this.client.redact))
+      return false
     }
 
     return false

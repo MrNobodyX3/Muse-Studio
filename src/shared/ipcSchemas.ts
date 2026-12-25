@@ -4,7 +4,14 @@ import { z } from 'zod'
 // Core Enum Schemas
 // ---------------------------------------------------------------------------
 
-export const StudioModeSchema = z.enum(['reasoning', 'image', 'video', 'voice', 'segment'])
+export const StudioModeSchema = z.enum([
+  'reasoning',
+  'mixed',
+  'image',
+  'video',
+  'voice',
+  'segment'
+])
 
 export const ModelCapabilitySchema = z.enum([
   'reasoning',
@@ -319,7 +326,8 @@ export const VideoParameterCapabilitiesSchema = z.object({
   defaultDurationSeconds: z.number().int().positive(),
   aspectRatios: z.array(z.string()),
   resolutions: z.array(z.string()),
-  supportsInputAssets: z.boolean()
+  supportsInputAssets: z.boolean(),
+  supportsExtend: z.boolean().optional()
 })
 
 export const VoiceParameterCapabilitiesSchema = z.object({
@@ -496,6 +504,8 @@ export const ImageParamsSchema = z.object({
 })
 
 export const VideoParamsSchema = z.object({
+  mode: z.enum(['generate', 'extend']).optional(),
+  extendFromAssetId: z.string().min(1).optional(),
   durationSeconds: z.number().int().min(4).max(30).optional(),
   aspectRatio: z.string().max(16).optional(),
   resolution: z.string().max(16).optional()
@@ -675,4 +685,169 @@ export const UpdateStatusSchema = z.object({
   error: z.string().nullable(),
   updateMode: UpdateModeSchema,
   checkedAt: z.string().nullable()
+})
+
+// ---------------------------------------------------------------------------
+// Unified Mixed Spark Chat Schemas
+// ---------------------------------------------------------------------------
+
+export const MixedQuestionKindSchema = z.enum(['single_select', 'multi_select', 'free_text'])
+
+export const MixedQuestionOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional()
+})
+
+export const MixedInteractiveQuestionSchema = z.object({
+  id: z.string().min(1),
+  prompt: z.string().min(1),
+  kind: MixedQuestionKindSchema,
+  options: z.array(MixedQuestionOptionSchema).optional(),
+  allowCustomReply: z.boolean().optional(),
+  required: z.boolean().optional(),
+  placeholder: z.string().optional()
+})
+
+export const MixedGenerationActionSchema = z.enum([
+  'image_generate',
+  'image_edit',
+  'video_generate',
+  'video_extend',
+  'voice_transcribe',
+  'segment'
+])
+
+export const MixedGenerationCardSchema = z.object({
+  id: z.string().min(1),
+  runId: z.string().min(1).optional(),
+  studioMode: z.enum(['image', 'video', 'voice', 'segment']),
+  action: MixedGenerationActionSchema,
+  modelId: z.string().min(1),
+  prompt: z.string(),
+  inputAssetIds: z.array(z.string()),
+  params: z.record(z.unknown()).optional(),
+  status: RunStatusSchema,
+  progress: z.number().min(0).max(100).optional(),
+  outputAssetIds: z.array(z.string()),
+  costUsd: z.number().nonnegative().optional(),
+  error: IpcErrorPayloadSchema.optional(),
+  dependsOn: z.array(z.string()).optional(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional()
+})
+
+export const MixedChatMessageSchema = z.object({
+  id: z.string().min(1),
+  chatId: z.string().min(1),
+  role: z.enum(['user', 'assistant', 'system']),
+  createdAt: z.string(),
+  text: z.string().optional(),
+  reasoningText: z.string().optional(),
+  modelId: z.string().optional(),
+  attachmentAssetIds: z.array(z.string()).optional(),
+  questions: z.array(MixedInteractiveQuestionSchema).optional(),
+  questionAnswers: z.record(z.union([z.string(), z.array(z.string())])).optional(),
+  questionsAnswered: z.boolean().optional(),
+  generations: z.array(MixedGenerationCardSchema).optional(),
+  status: z.enum(['streaming', 'completed', 'failed', 'cancelled']).optional(),
+  usage: UsageMetricsSchema.optional(),
+  costUsd: z.number().nonnegative().optional(),
+  error: IpcErrorPayloadSchema.optional()
+})
+
+export const MixedChatSummarySchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  sparkModelId: z.string().min(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  messageCount: z.number().int().nonnegative(),
+  lastMessagePreview: z.string()
+})
+
+export const MixedChatSessionSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  sparkModelId: z.string().min(1),
+  systemPrompt: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  messages: z.array(MixedChatMessageSchema)
+})
+
+export const MuseActionsBlockSchema = z.object({
+  questions: z.array(MixedInteractiveQuestionSchema).optional(),
+  generations: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        action: MixedGenerationActionSchema,
+        modelId: z.string().min(1).optional(),
+        prompt: z.string(),
+        inputAssetIds: z.array(z.string()).optional(),
+        params: z.record(z.unknown()).optional(),
+        dependsOn: z.array(z.string()).optional()
+      })
+    )
+    .optional()
+})
+
+export const MixedChatListInputSchema = z.object({
+  projectId: z.string().min(1)
+})
+
+export const MixedChatGetInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1)
+})
+
+export const MixedChatCreateInputSchema = z.object({
+  projectId: z.string().min(1),
+  title: z.string().trim().min(1).max(200).optional(),
+  sparkModelId: z.string().trim().min(1).max(128).optional(),
+  systemPrompt: z.string().max(100_000).optional()
+})
+
+export const MixedChatRenameInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1),
+  title: z.string().trim().min(1).max(200)
+})
+
+export const MixedChatDeleteInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1)
+})
+
+export const MixedChatSendInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1),
+  text: z.string().max(500_000),
+  attachmentAssetIds: z.array(z.string().min(1)).max(50).optional(),
+  sparkModelId: z.string().trim().min(1).max(128).optional(),
+  reasoningEffort: ReasoningEffortSchema.optional()
+})
+
+export const MixedChatAnswerInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1),
+  messageId: z.string().min(1),
+  answers: z.record(z.union([z.string(), z.array(z.string())])),
+  sparkModelId: z.string().trim().min(1).max(128).optional(),
+  reasoningEffort: ReasoningEffortSchema.optional()
+})
+
+export const MixedChatRetryGenInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1),
+  messageId: z.string().min(1),
+  generationId: z.string().min(1)
+})
+
+export const MixedChatCancelInputSchema = z.object({
+  projectId: z.string().min(1),
+  chatId: z.string().min(1)
 })

@@ -225,8 +225,8 @@ export function VoiceStudio() {
                           className="text-xs font-mono whitespace-pre-wrap leading-relaxed p-3 rounded-lg border max-h-64 overflow-y-auto"
                           style={{
                             backgroundColor: 'var(--bg-input)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--text-primary)'
+                            borderColor: !text && run.error?.message ? 'var(--status-error)' : 'var(--border-subtle)',
+                            color: !text && run.error?.message ? 'var(--status-error)' : 'var(--text-primary)'
                           }}
                         >
                           {text || run.error?.message || '(Processing or empty transcript)'}
@@ -349,7 +349,15 @@ export function VoiceStudio() {
                     <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {mode === 'realtime_asr' ? 'Realtime ASR Session' : 'Realtime Voice Session'}
                     </div>
-                    <div className="text-[11px] capitalize" style={{ color: 'var(--text-muted)' }}>
+                    <div
+                      className="text-[11px] capitalize"
+                      style={{
+                        color:
+                          realtimeState === 'error'
+                            ? 'var(--status-error)'
+                            : 'var(--text-muted)'
+                      }}
+                    >
                       Status: {realtimeState}
                     </div>
                   </div>

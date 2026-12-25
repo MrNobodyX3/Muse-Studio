@@ -10,6 +10,15 @@ import {
   AssetsImportPathsInputSchema,
   AssetsProjectInputSchema,
   AuthReplaceKeyInputSchema,
+  MixedChatAnswerInputSchema,
+  MixedChatCancelInputSchema,
+  MixedChatCreateInputSchema,
+  MixedChatDeleteInputSchema,
+  MixedChatGetInputSchema,
+  MixedChatListInputSchema,
+  MixedChatRenameInputSchema,
+  MixedChatRetryGenInputSchema,
+  MixedChatSendInputSchema,
   ProjectsCreateInputSchema,
   ProjectsCreateInWorkspaceInputSchema,
   ProjectsOpenInputSchema,
@@ -27,9 +36,10 @@ import {
   UsageGetSummaryInputSchema,
   UsageListEntriesInputSchema
 } from '@shared/ipcSchemas'
-import { BUILTIN_MODEL_CATALOG } from '@shared/modelCatalog'
-import type { IpcErrorCode, IpcResult, ModelInfo } from '@shared/types'
+import type { IpcErrorCode, IpcResult } from '@shared/types'
 import { MetaApiError } from '../api/httpClient'
+import { MixedChatOrchestrator } from '../mixed/mixedChatOrchestrator'
+import { MixedChatStore } from '../mixed/mixedChatStore'
 import type { RunOrchestrator } from '../runs/runOrchestrator'
 import { redactError, redactSecrets } from '../security/redact'
 import { SecretVaultError, type SecretVault } from '../security/secretVault'
@@ -207,7 +217,6 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
     updateManager
   } = deps
 
-  let cachedModels: ModelInfo[] = [...BUILTIN_MODEL_CATALOG]
   const registeredChannels: string[] = []
 
   const handle = <T>(
@@ -356,13 +365,9 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
   // -------------------------------------------------------------------------
   // Models
   // -------------------------------------------------------------------------
-  handle(IPC_CHANNELS.MODELS_LIST, () => cachedModels)
+  handle(IPC_CHANNELS.MODELS_LIST, () => runOrchestrator.listModels())
 
-  handle(IPC_CHANNELS.MODELS_SYNC, async () => {
-    const synced = await runOrchestrator.syncModels()
-    cachedModels = synced
-    return synced
-  })
+  handle(IPC_CHANNELS.MODELS_SYNC, () => runOrchestrator.syncModels())
 
   handle(IPC_CHANNELS.MODELS_GET_STATUS, () => runOrchestrator.getApiStatus())
 
@@ -451,6 +456,61 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
 
   handle(IPC_CHANNELS.UPDATES_DOWNLOAD_AND_INSTALL, () => updateManager.downloadAndInstall())
 
+  const mixedChatStore = new MixedChatStore(projectManager)
+  const mixedChatOrchestrator = new MixedChatOrchestrator({
+    store: mixedChatStore,
+    runOrchestrator,
+    assetManager
+  })
+
+  // -------------------------------------------------------------------------
+  // Mixed Spark Chat
+  // -------------------------------------------------------------------------
+  handle(IPC_CHANNELS.MIXED_CHAT_LIST, (raw) => {
+    const { projectId } = parseInput(MixedChatListInputSchema, raw)
+    return mixedChatOrchestrator.list(projectId)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_GET, (raw) => {
+    const { projectId, chatId } = parseInput(MixedChatGetInputSchema, raw)
+    return mixedChatOrchestrator.get(projectId, chatId)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_CREATE, (raw) => {
+    const input = parseInput(MixedChatCreateInputSchema, raw)
+    return mixedChatOrchestrator.create(input)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_RENAME, (raw) => {
+    const { projectId, chatId, title } = parseInput(MixedChatRenameInputSchema, raw)
+    return mixedChatOrchestrator.rename(projectId, chatId, title)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_DELETE, (raw) => {
+    const { projectId, chatId } = parseInput(MixedChatDeleteInputSchema, raw)
+    return mixedChatOrchestrator.delete(projectId, chatId)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_SEND, (raw) => {
+    const input = parseInput(MixedChatSendInputSchema, raw)
+    return mixedChatOrchestrator.sendMessage(input)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_ANSWER, (raw) => {
+    const input = parseInput(MixedChatAnswerInputSchema, raw)
+    return mixedChatOrchestrator.answerQuestions(input)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_RETRY_GEN, (raw) => {
+    const input = parseInput(MixedChatRetryGenInputSchema, raw)
+    return mixedChatOrchestrator.retryGeneration(input)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_CANCEL, (raw) => {
+    const { chatId } = parseInput(MixedChatCancelInputSchema, raw)
+    return mixedChatOrchestrator.cancelTurn(chatId)
+  })
+
   // -------------------------------------------------------------------------
   // Push-event forwarding (main -> renderer)
   // -------------------------------------------------------------------------
@@ -474,12 +534,17 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
     sendToRenderer(getWindow, IPC_EVENTS.UPDATES_STATUS, status)
   })
 
+  const unsubMixedChat = mixedChatOrchestrator.onEvent((event) => {
+    sendToRenderer(getWindow, IPC_EVENTS.MIXED_CHAT_EVENT, event)
+  })
+
   return () => {
     unsubProjects()
     unsubAssets()
     unsubRuns()
     unsubUsage()
     unsubUpdates()
+    unsubMixedChat()
     for (const channel of registeredChannels) {
       ipcMain.removeHandler(channel)
     }

@@ -20,6 +20,7 @@ export const ALL_REASONING_EFFORTS: ReasoningEffort[] = [
 
 export const DEFAULT_SUBFOLDER_BY_STUDIO: Record<StudioMode, DefaultSubfolder> = {
   reasoning: 'text',
+  mixed: 'text',
   image: 'images',
   video: 'video',
   voice: 'audio',
@@ -28,6 +29,7 @@ export const DEFAULT_SUBFOLDER_BY_STUDIO: Record<StudioMode, DefaultSubfolder> =
 
 export const DEFAULT_MODEL_BY_STUDIO: Record<StudioMode, string> = {
   reasoning: 'muse-spark-1.3',
+  mixed: 'muse-spark-1.3',
   image: 'muse-image-2.0',
   video: 'muse-video-2.0',
   voice: 'muse-voice-transcribe-1.0',
@@ -94,6 +96,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     description:
       'Primary reasoning and coding model for agentic workflows with strong cross-modal perception across UIs, documents, and diagrams.',
     contextWindow: 1_048_576,
+    maxOutputTokens: 131_072,
     inputModalities: ['text', 'image', 'video', 'audio', 'pdf'],
     outputModalities: ['text'],
     endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
@@ -134,6 +137,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     description:
       'Muse Spark 1.2 reasoning and coding model (Muse Code default baseline).',
     contextWindow: 1_048_576,
+    maxOutputTokens: 131_072,
     inputModalities: ['text', 'image', 'video', 'audio', 'pdf'],
     outputModalities: ['text'],
     endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
@@ -173,6 +177,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     studioMode: 'reasoning',
     description: 'Earlier Muse Spark 1.1 reasoning and multimodal model.',
     contextWindow: 1_048_576,
+    maxOutputTokens: 131_072,
     inputModalities: ['text', 'image', 'video', 'audio', 'pdf'],
     outputModalities: ['text'],
     endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
@@ -213,6 +218,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     description:
       'Lightweight, high-volume multimodal execution model for sub-agents, extraction, routing, classification, and targeted code subtasks.',
     contextWindow: 1_048_576,
+    maxOutputTokens: 131_072,
     inputModalities: ['text', 'image', 'video', 'audio', 'pdf'],
     outputModalities: ['text'],
     endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
@@ -369,7 +375,8 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
         defaultDurationSeconds: 5,
         aspectRatios: ['16:9', '9:16', '1:1'],
         resolutions: ['720p', '480p'],
-        supportsInputAssets: true
+        supportsInputAssets: true,
+        supportsExtend: true
       }
     },
     pricing: {
@@ -489,6 +496,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     description:
       'Open-weight sparse MoE variant of Muse Spark (816B total / 42B active, 1M context). Self-host reference entry.',
     contextWindow: 1_048_576,
+    maxOutputTokens: 131_072,
     inputModalities: ['text', 'image', 'video', 'audio', 'pdf'],
     outputModalities: ['text'],
     endpoints: [],

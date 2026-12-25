@@ -13,6 +13,7 @@ import {
   DEFAULT_MODEL_BY_STUDIO,
   getBuiltinModel
 } from '@shared/modelCatalog'
+import { estimatePreRunCost } from '@shared/costEstimate'
 import { useAppStore, resolveOutputName } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
 
@@ -33,7 +34,8 @@ const STUDIO_LABELS: Record<StudioMode, string> = {
   image: 'Image Generation & Edit',
   video: 'Video Generation',
   voice: 'Voice & Audio',
-  segment: 'Segmentation (SAM 3.1)'
+  segment: 'Segmentation (SAM 3.1)',
+  mixed: 'Mixed Spark Chat'
 }
 
 function formatUsd(amount?: number): string {
@@ -80,13 +82,15 @@ export function InspectorPanel() {
       image: [],
       video: [],
       voice: [],
-      segment: []
+      segment: [],
+      mixed: []
     }
     for (const m of models) {
       if (!m.availableInApi) continue
       const key = m.studioMode ?? 'reasoning'
       groups[key].push(m)
     }
+    groups.mixed = groups.reasoning
     return groups
   }, [models])
 
@@ -100,7 +104,7 @@ export function InspectorPanel() {
     [studioModels, rawActiveModelId, activeStudio]
   )
   const activeModelId = activeModel?.id ?? DEFAULT_MODEL_BY_STUDIO[activeStudio]
-  const paramMode = activeStudio
+  const paramMode = activeStudio === 'mixed' ? 'reasoning' : activeStudio
 
   const activeRun = useMemo(() => {
     if (activeRunId) {
@@ -118,14 +122,22 @@ export function InspectorPanel() {
 
   const endpoints = rCaps?.endpoints ?? (['chat_completions', 'responses'] as ReasoningEndpoint[])
   const efforts = rCaps?.reasoningEfforts ?? activeModel?.supportedReasoningEfforts ?? ALL_REASONING_EFFORTS
-  const videoUnitPrice = activeModel?.pricing.perVideoSecond ?? 0.08
+  const videoCostEstimate = useMemo(
+    () =>
+      estimatePreRunCost({
+        model: activeModel,
+        studioMode: 'video',
+        attachedInputs,
+        videoParams
+      }),
+    [activeModel, attachedInputs, videoParams]
+  )
 
   return (
     <aside
-      className="h-full flex flex-col border-l overflow-hidden"
+      className="h-full flex flex-col overflow-hidden"
       style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-subtle)'
+        backgroundColor: 'var(--bg-surface)'
       }}
     >
       {/* Header */}
@@ -163,13 +175,15 @@ export function InspectorPanel() {
       <div className="flex-1 overflow-y-auto p-3.5 space-y-5">
         {/* MODEL PICKER */}
         <section className="space-y-2">
-                  <label
+          <label
+            htmlFor="inspector-model-select"
             className="block text-[11px] font-semibold uppercase tracking-wider"
             style={{ color: 'var(--accent-sky)' }}
           >
             {STUDIO_LABELS[activeStudio]} Model
           </label>
           <select
+            id="inspector-model-select"
             value={activeModelId}
             onChange={(e) => setSelectedModel(activeStudio, e.target.value)}
             className="w-full text-xs font-mono px-2.5 py-2 rounded-lg border outline-none cursor-pointer"
@@ -284,33 +298,55 @@ export function InspectorPanel() {
           {paramMode === 'reasoning' && (
             <div className="space-y-3">
               {/* Endpoint */}
-              {endpoints.length > 0 && (
+              {activeStudio === 'mixed' ? (
                 <div className="space-y-1.5">
                   <ParamLabel
                     label="API Endpoint"
-                    tooltip="Selects the Meta API endpoint used for this reasoning model (/chat/completions for standard chat or /responses for stateful responses)."
+                    tooltip="Mixed mode always uses the stateful Meta Responses API (/v1/responses)."
                   />
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {endpoints.map((ep) => {
-                      const active = (reasoningParams.endpoint ?? endpoints[0]) === ep
-                      return (
-                        <button
-                          key={ep}
-                          type="button"
-                          onClick={() => updateReasoningParams({ endpoint: ep })}
-                          className="text-xs font-mono py-1.5 px-2 rounded-md border cursor-pointer transition-colors"
-                          style={{
-                            backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                            borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
-                            color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
-                          }}
-                        >
-                          {ep === 'chat_completions' ? '/chat/completions' : '/responses'}
-                        </button>
-                      )
-                    })}
+                  <div
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-xs font-mono"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent-sky)'
+                    }}
+                  >
+                    <span>/responses</span>
+                    <span className="text-[10px] font-sans" style={{ color: 'var(--text-muted)' }}>
+                      Mixed mode uses the Responses API
+                    </span>
                   </div>
                 </div>
+              ) : (
+                endpoints.length > 0 && (
+                  <div className="space-y-1.5">
+                    <ParamLabel
+                      label="API Endpoint"
+                      tooltip="Selects the Meta API endpoint used for this reasoning model (/chat/completions for standard chat or /responses for stateful responses)."
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {endpoints.map((ep) => {
+                        const active = (reasoningParams.endpoint ?? endpoints[0]) === ep
+                        return (
+                          <button
+                            key={ep}
+                            type="button"
+                            onClick={() => updateReasoningParams({ endpoint: ep })}
+                            className="text-xs font-mono py-1.5 px-2 rounded-md border cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                              borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                              color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                            }}
+                          >
+                            {ep === 'chat_completions' ? '/chat/completions' : '/responses'}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
               )}
 
               {/* Reasoning Effort */}
@@ -576,6 +612,77 @@ export function InspectorPanel() {
 
           {paramMode === 'video' && (
             <div className="space-y-3">
+              {/* Mode: Generate / Extend */}
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Mode"
+                  tooltip="Generate creates a new video clip; Extend continues seamlessly from the final frame of an attached video using previous_video."
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['generate', 'extend'] as const).map((mode) => {
+                    const active = (videoParams.mode ?? 'generate') === mode
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() =>
+                          updateVideoParams(
+                            mode === 'generate'
+                              ? { mode: 'generate', extendFromAssetId: undefined }
+                              : {
+                                  mode: 'extend',
+                                  extendFromAssetId:
+                                    videoParams.extendFromAssetId ??
+                                    attachedInputs.find((a) => a.modality === 'video')?.id
+                                }
+                          )
+                        }
+                        className="text-xs capitalize py-1.5 rounded-md border cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                          borderColor: active ? 'var(--accent-border)' : 'var(--border-subtle)',
+                          color: active ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                        }}
+                      >
+                        {mode}
+                      </button>
+                    )
+                  })}
+                </div>
+                {(videoParams.mode ?? 'generate') === 'extend' && (
+                  (() => {
+                    const sourceVideo =
+                      attachedInputs.find(
+                        (a) => a.modality === 'video' && a.id === videoParams.extendFromAssetId
+                      ) ?? attachedInputs.find((a) => a.modality === 'video')
+                    return (
+                      <div
+                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border text-[11px]"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          borderColor: sourceVideo ? 'var(--accent-border)' : 'var(--border-subtle)',
+                          color: sourceVideo ? 'var(--text-primary)' : 'var(--text-muted)'
+                        }}
+                      >
+                        <span className="truncate">
+                          {sourceVideo ? `Source: ${sourceVideo.filename}` : 'Attach a video to extend'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateVideoParams({ mode: 'generate', extendFromAssetId: undefined })
+                          }
+                          className="shrink-0 text-[10px] px-1.5 py-0.5 rounded hover:opacity-80 cursor-pointer"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )
+                  })()
+                )}
+              </div>
+
               {/* Duration */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
@@ -601,8 +708,16 @@ export function InspectorPanel() {
                 />
                 <div className="flex justify-between text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                   <span>{vCaps?.minDurationSeconds ?? 4}s</span>
-                  <span className="font-mono font-semibold" style={{ color: 'var(--accent-sky)' }}>
-                    Est. ${((videoParams.durationSeconds ?? vCaps?.defaultDurationSeconds ?? 5) * videoUnitPrice).toFixed(2)}
+                  <span
+                    className="font-mono font-semibold"
+                    style={{
+                      color: videoCostEstimate?.hasUnknownInputDuration
+                        ? 'var(--status-warning)'
+                        : 'var(--accent-sky)'
+                    }}
+                    title={videoCostEstimate?.tooltip}
+                  >
+                    Est. {videoCostEstimate?.label ?? '$0.40'}
                   </span>
                   <span>{vCaps?.maxDurationSeconds ?? 30}s</span>
                 </div>
@@ -942,7 +1057,12 @@ export function InspectorPanel() {
                 min={1}
                 step={1}
                 value={outputIterationCount}
-                onChange={(e) => setOutputIterationCount(parseInt(e.target.value, 10))}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10)
+                  if (Number.isFinite(parsed) && parsed >= 1) {
+                    setOutputIterationCount(parsed)
+                  }
+                }}
                 className="w-full text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg border outline-none"
                 style={{
                   backgroundColor: 'var(--bg-input)',
@@ -1034,7 +1154,7 @@ export function InspectorPanel() {
                             : 'var(--status-streaming)'
                   }}
                 >
-                  {isRunning && activeRun.id === activeRunId ? activeRun.status : activeRun.status}
+                  {activeRun.status}
                 </span>
               </div>
               <div className="flex items-center justify-between">

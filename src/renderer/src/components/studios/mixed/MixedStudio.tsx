@@ -1,0 +1,312 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Loader2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import type { AssetRef } from '@shared/types'
+import { useAppStore } from '../../../store/useAppStore'
+import { MixedMessageBubble } from './MixedMessageBubble'
+
+const STARTER_PROMPTS = [
+  {
+    title: 'Plan a 3-shot sci-fi storyboard',
+    prompt: 'Help me plan a 3-shot sci-fi storyboard. Ask me about the style and mood first, then generate keyframes.'
+  },
+  {
+    title: 'Generate hero image & extend into video',
+    prompt: 'Generate a cinematic hero image of a lone astronaut overlooking a neon valley, then extend it into a 5-second video.'
+  },
+  {
+    title: 'Brainstorm product launch visuals',
+    prompt: 'I want to create launch visuals for a minimalist audio device. Ask me clarifying questions before generating assets.'
+  }
+]
+
+export function MixedStudio() {
+  const activeProject = useAppStore((s) => s.activeProject)
+  const assets = useAppStore((s) => s.assets)
+  const activeMixedChat = useAppStore((s) => s.activeMixedChat)
+  const activeMixedChatId = useAppStore((s) => s.activeMixedChatId)
+  const mixedLoading = useAppStore((s) => s.mixedLoading)
+  const mixedStreamingMessageId = useAppStore((s) => s.mixedStreamingMessageId)
+
+  const sendMixedMessage = useAppStore((s) => s.sendMixedMessage)
+  const cancelMixedTurn = useAppStore((s) => s.cancelMixedTurn)
+
+  const [draft, setDraft] = useState('')
+  const [attachedIds, setAttachedIds] = useState<string[]>([])
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const feedEndRef = useRef<HTMLDivElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  const messages = activeMixedChat?.messages ?? []
+  const isStreaming = Boolean(mixedStreamingMessageId)
+
+  const attachedAssets = useMemo(() => {
+    const map = new Map<string, AssetRef>()
+    for (const a of assets) map.set(a.id, a)
+    return attachedIds.map((id) => map.get(id)).filter((a): a is AssetRef => Boolean(a))
+  }, [assets, attachedIds])
+
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages.length, activeMixedChatId, mixedStreamingMessageId])
+
+  const handleSend = async (textOverride?: string) => {
+    const text = (textOverride ?? draft).trim()
+    if (!text || !activeProject || isStreaming) return
+    const ids = textOverride ? [] : attachedIds
+    if (!textOverride) {
+      setDraft('')
+      setAttachedIds([])
+      setPickerOpen(false)
+    }
+    await sendMixedMessage(text, ids.length > 0 ? ids : undefined)
+  }
+
+  const toggleAsset = (id: string) => {
+    setAttachedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    )
+  }
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      {/* Scrollable Chat Feed */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+        {!activeProject ? (
+          <div className="h-full flex flex-col items-center justify-center text-center gap-2">
+            <Sparkles className="w-10 h-10" style={{ color: 'var(--accent-sky)' }} />
+            <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Mixed Spark Chat
+            </h2>
+            <p className="text-xs max-w-md" style={{ color: 'var(--text-muted)' }}>
+              Open or create a project folder to collaborate with Spark in a unified feed with
+              inline image/video/audio generation cards and interactive questions.
+            </p>
+          </div>
+        ) : mixedLoading && !activeMixedChat ? (
+          <div className="h-full flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Loading chat...
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center gap-5 max-w-2xl mx-auto">
+            <div className="space-y-2">
+              <div
+                className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+                style={{
+                  background:
+                    'linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-sky) 100%)'
+                }}
+              >
+                <Sparkles className="w-5 h-5 text-white" />
+              </div>
+              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Start a Mixed Spark Session
+              </h2>
+              <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--text-muted)' }}>
+                Chat with Spark to plan projects, answer interactive clarifying questions, and
+                generate images, videos, and audio right inside the conversation.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full">
+              {STARTER_PROMPTS.map((starter) => (
+                <button
+                  key={starter.title}
+                  type="button"
+                  onClick={() => void handleSend(starter.prompt)}
+                  className="text-left rounded-xl border p-3 transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)'
+                  }}
+                >
+                  <p className="text-xs font-medium leading-snug" style={{ color: 'var(--text-primary)' }}>
+                    {starter.title}
+                  </p>
+                  <p className="text-[11px] mt-1 line-clamp-2" style={{ color: 'var(--text-muted)' }}>
+                    {starter.prompt}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-4xl mx-auto flex flex-col gap-5 pb-4">
+            {messages.map((msg) => (
+              <MixedMessageBubble
+                key={msg.id}
+                message={msg}
+                isStreaming={msg.id === mixedStreamingMessageId}
+              />
+            ))}
+            <div ref={feedEndRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Dedicated Inline Composer */}
+      {activeProject && (
+        <div
+          className="shrink-0 border-t px-4 py-3 relative"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)'
+          }}
+        >
+          <div className="max-w-4xl mx-auto space-y-2">
+            {/* Attached Asset Chips */}
+            {attachedAssets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {attachedAssets.map((asset) => (
+                  <span
+                    key={asset.id}
+                    className="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-md border text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    {asset.modality === 'image' && (
+                      <img src={asset.url} alt="" className="w-3.5 h-3.5 rounded object-cover" />
+                    )}
+                    <span className="truncate max-w-[140px]">{asset.filename}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleAsset(asset.id)}
+                      className="p-0.5 rounded cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Asset Picker Popover */}
+            {pickerOpen && (
+              <div
+                className="rounded-xl border p-2.5 max-h-48 overflow-y-auto shadow-lg space-y-1"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)'
+                }}
+              >
+                <div className="flex items-center justify-between px-1 pb-1">
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Attach project assets
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(false)}
+                    className="p-0.5 rounded cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {assets.length === 0 ? (
+                  <p className="text-xs px-1 py-2" style={{ color: 'var(--text-muted)' }}>
+                    No assets in this project yet.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                    {assets.map((asset) => {
+                      const selected = attachedIds.includes(asset.id)
+                      return (
+                        <button
+                          key={asset.id}
+                          type="button"
+                          onClick={() => toggleAsset(asset.id)}
+                          className="flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left text-xs cursor-pointer"
+                          style={{
+                            backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
+                            borderColor: selected ? 'var(--accent-border)' : 'var(--border-subtle)',
+                            color: 'var(--text-primary)'
+                          }}
+                        >
+                          {asset.modality === 'image' ? (
+                            <img
+                              src={asset.url}
+                              alt=""
+                              className="w-5 h-5 rounded object-cover shrink-0"
+                            />
+                          ) : (
+                            <Paperclip className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                          )}
+                          <span className="truncate flex-1">{asset.filename}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Input Row */}
+            <div
+              className="flex items-end gap-2 rounded-xl border p-2"
+              style={{
+                backgroundColor: 'var(--bg-input)',
+                borderColor: 'var(--border-strong)'
+              }}
+            >
+              <button
+                type="button"
+                title="Attach project asset"
+                onClick={() => setPickerOpen((v) => !v)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: pickerOpen ? 'var(--accent-soft)' : 'transparent',
+                  color: pickerOpen ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                }}
+              >
+                <Paperclip className="w-4 h-4" />
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void handleSend()
+                  }
+                }}
+                placeholder="Ask Spark to plan, ask questions, or generate media... (Enter to send, Shift+Enter for newline)"
+                className="flex-1 bg-transparent text-sm outline-none resize-none max-h-36 py-1 leading-relaxed"
+                style={{ color: 'var(--text-primary)' }}
+              />
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={() => void cancelMixedTurn()}
+                  className="h-8 px-3 rounded-lg text-xs font-medium text-white flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  style={{ backgroundColor: 'var(--status-error)' }}
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!draft.trim()}
+                  onClick={() => void handleSend()}
+                  className="h-8 px-3 rounded-lg text-xs font-medium text-white flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Send
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -39,6 +39,7 @@ export interface SseEvent {
 
 const MAX_INLINE_TEXT_BYTES = 250_000
 const FILE_UPLOAD_THRESHOLD_BYTES = 10 * 1024 * 1024 // 10 MB
+const STREAM_HEADER_TIMEOUT_MS = 60_000
 
 /**
  * Parses an SSE ReadableStream<Uint8Array>, yielding complete events safely across chunk boundaries.
@@ -50,6 +51,21 @@ export async function* parseSseStream(
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
+  let pendingCarriageReturn = false
+
+  const appendNormalized = (chunk: string): void => {
+    if (!chunk) return
+    let normalized = chunk
+    if (pendingCarriageReturn) {
+      normalized = normalized.startsWith('\n') ? normalized : `\n${normalized}`
+      pendingCarriageReturn = false
+    }
+    if (normalized.endsWith('\r')) {
+      pendingCarriageReturn = true
+      normalized = normalized.slice(0, -1)
+    }
+    buffer += normalized.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  }
 
   try {
     while (true) {
@@ -60,8 +76,7 @@ export async function* parseSseStream(
       const { value, done } = await reader.read()
       if (done) break
 
-      buffer += decoder.decode(value, { stream: true })
-      buffer = buffer.replace(/\r\n/g, '\n')
+      appendNormalized(decoder.decode(value, { stream: true }))
 
       let separatorIndex: number
       while ((separatorIndex = buffer.indexOf('\n\n')) !== -1) {
@@ -75,8 +90,10 @@ export async function* parseSseStream(
       }
     }
 
-    buffer += decoder.decode()
-    buffer = buffer.replace(/\r\n/g, '\n')
+    appendNormalized(decoder.decode())
+    if (pendingCarriageReturn) {
+      buffer += '\n'
+    }
     const tail = parseSseBlock(buffer)
     if (tail) {
       yield tail
@@ -174,7 +191,7 @@ function extractResponsesUsage(raw: Record<string, unknown> | undefined): UsageM
   }
 }
 
-async function uploadFileIfLarge(
+export async function uploadFileIfLarge(
   client: MetaHttpClient,
   asset: AssetRef,
   buffer: Buffer,
@@ -208,9 +225,10 @@ async function encodeAssetPart(
 
   if (asset.modality === 'text' || asset.modality === 'json' || asset.modality === 'mask') {
     const raw = await readFile(absolutePath, 'utf-8')
+    const byteLength = Buffer.byteLength(raw, 'utf-8')
     const truncated =
-      raw.length > MAX_INLINE_TEXT_BYTES
-        ? `${raw.slice(0, MAX_INLINE_TEXT_BYTES)}\n\n[Truncated after ${MAX_INLINE_TEXT_BYTES} characters]`
+      byteLength > MAX_INLINE_TEXT_BYTES
+        ? `${Buffer.from(raw, 'utf-8').subarray(0, MAX_INLINE_TEXT_BYTES).toString('utf-8')}\n\n[Truncated after ${MAX_INLINE_TEXT_BYTES} bytes]`
         : raw
     return {
       type: endpoint === 'responses' ? 'input_text' : 'text',
@@ -337,6 +355,7 @@ export async function runChatCompletionsStream(
     json: body,
     headers: { Accept: 'text/event-stream' },
     signal: options.signal,
+    timeoutMs: STREAM_HEADER_TIMEOUT_MS,
     onRetry: options.onRetry
   })
 
@@ -460,6 +479,7 @@ export async function runResponsesStream(
     json: body,
     headers: { Accept: 'text/event-stream' },
     signal: options.signal,
+    timeoutMs: STREAM_HEADER_TIMEOUT_MS,
     onRetry: options.onRetry
   })
 

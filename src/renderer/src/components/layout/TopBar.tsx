@@ -24,6 +24,7 @@ interface StudioTab {
 }
 
 const STUDIO_TABS: StudioTab[] = [
+  { id: 'mixed', label: 'Mixed', icon: Sparkles },
   { id: 'reasoning', label: 'Reasoning', icon: Brain },
   { id: 'image', label: 'Image', icon: ImageIcon },
   { id: 'video', label: 'Video', icon: Clapperboard },
@@ -45,18 +46,20 @@ export function TopBar() {
 
   return (
     <header
-      className="h-12 shrink-0 border-b px-3 flex items-center justify-between gap-2 select-none transition-colors"
+      className="h-12 shrink-0 border-b px-3 flex items-center justify-between gap-2 select-none transition-colors overflow-x-auto"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--accent-border)'
       }}
     >
       {/* Left: Sidebar Toggle + Brand + Project Switcher */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 shrink">
         <button
           type="button"
           onClick={() => void setSidebarCollapsed(!sidebarCollapsed)}
           title={sidebarCollapsed ? 'Show sidebar (Ctrl+B)' : 'Hide sidebar (Ctrl+B)'}
+          aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          aria-pressed={!sidebarCollapsed}
           className="h-8 w-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0"
           style={{
             color: sidebarCollapsed ? 'var(--text-muted)' : 'var(--text-secondary)',
@@ -105,6 +108,8 @@ export function TopBar() {
               key={tab.id}
               type="button"
               onClick={() => setActiveStudio(tab.id)}
+              aria-current={active ? 'page' : undefined}
+              aria-label={tab.label}
               className="flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
               style={{
                 backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
@@ -156,6 +161,7 @@ export function TopBar() {
           type="button"
           onClick={() => void toggleTheme()}
           title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           className="h-8 w-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
           style={{
             backgroundColor: 'var(--bg-elevated)',
@@ -170,6 +176,8 @@ export function TopBar() {
           type="button"
           onClick={() => void setInspectorCollapsed(!inspectorCollapsed)}
           title={inspectorCollapsed ? 'Show inspector (Ctrl+I)' : 'Hide inspector (Ctrl+I)'}
+          aria-label={inspectorCollapsed ? 'Show inspector' : 'Hide inspector'}
+          aria-pressed={!inspectorCollapsed}
           className="h-8 w-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0"
           style={{
             color: inspectorCollapsed ? 'var(--text-muted)' : 'var(--text-secondary)',

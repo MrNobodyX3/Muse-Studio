@@ -53,7 +53,8 @@ const GlobalUsageDataSchema = z.object({
   projects: z.record(ProjectUsageBucketSchema),
   entries: z.array(UsageLedgerEntrySchema),
   monthlyLimitUsd: z.number().finite().positive().nullable().optional(),
-  monthlyOffset: MonthlyOffsetSchema.nullable().optional()
+  monthlyOffset: MonthlyOffsetSchema.nullable().optional(),
+  monthlyTotalsUsd: z.record(z.number().finite().nonnegative()).optional()
 })
 
 export interface MonthlyOffset {
@@ -76,6 +77,7 @@ export interface GlobalUsageData {
   entries: UsageLedgerEntry[]
   monthlyLimitUsd?: number | null
   monthlyOffset?: MonthlyOffset | null
+  monthlyTotalsUsd?: Record<string, number>
 }
 
 export function emptyUsageTotals(): UsageTotals {
@@ -131,7 +133,10 @@ function computeTrackedCostForMonth(entries: UsageLedgerEntry[], monthKey: strin
 
 function buildMonthlyBudget(globalData: GlobalUsageData, nowDate: Date): MonthlyUsageBudget {
   const monthKey = getLocalMonthKey(nowDate)
-  const trackedCostUsd = computeTrackedCostForMonth(globalData.entries, monthKey)
+  const trackedCostUsd =
+    globalData.monthlyTotalsUsd && typeof globalData.monthlyTotalsUsd[monthKey] === 'number'
+      ? roundUsd(globalData.monthlyTotalsUsd[monthKey])
+      : computeTrackedCostForMonth(globalData.entries, monthKey)
   const costOffsetUsd =
     globalData.monthlyOffset && globalData.monthlyOffset.monthKey === monthKey
       ? roundUsd(globalData.monthlyOffset.offsetUsd)
@@ -284,10 +289,12 @@ export class UsageLedger {
     entryInput: UsageEntryInput,
     projectRootOverride?: string | null
   ): Promise<{ entry: UsageLedgerEntry; summary: UsageSummary }> {
+    const nowDate = this.now()
+    const nowIso = nowDate.toISOString()
     const entry: UsageLedgerEntry = {
       ...entryInput,
       id: entryInput.id ?? randomUUID(),
-      timestamp: entryInput.timestamp ?? new Date().toISOString(),
+      timestamp: entryInput.timestamp ?? nowIso,
       costUsd: roundUsd(Math.max(0, entryInput.costUsd))
     }
 
@@ -308,7 +315,6 @@ export class UsageLedger {
     }
 
     const globalPath = await this.getGlobalPath()
-    const now = new Date().toISOString()
     const globalData = await updateJsonAtomic<GlobalUsageData>(
       globalPath,
       createEmptyGlobalData(),
@@ -345,16 +351,29 @@ export class UsageLedger {
         }
 
         const nextEntries = [entry, ...current.entries].slice(0, MAX_GLOBAL_ENTRIES)
+        const entryDate = new Date(entry.timestamp)
+        const entryMonthKey = Number.isNaN(entryDate.getTime())
+          ? getLocalMonthKey(nowDate)
+          : getLocalMonthKey(entryDate)
+        const nextMonthlyTotalsUsd: Record<string, number> = {
+          ...(current.monthlyTotalsUsd ?? {})
+        }
+        const prevMonthTotal =
+          typeof nextMonthlyTotalsUsd[entryMonthKey] === 'number'
+            ? nextMonthlyTotalsUsd[entryMonthKey]
+            : computeTrackedCostForMonth(current.entries, entryMonthKey)
+        nextMonthlyTotalsUsd[entryMonthKey] = roundUsd(prevMonthTotal + Math.max(0, entry.costUsd))
 
         return {
           version: 1,
-          updatedAt: now,
+          updatedAt: nowIso,
           global: nextGlobal,
           byModelGlobal: nextByModelGlobal,
           projects: nextProjects,
           entries: nextEntries,
           monthlyLimitUsd: current.monthlyLimitUsd ?? null,
-          monthlyOffset: current.monthlyOffset ?? null
+          monthlyOffset: current.monthlyOffset ?? null,
+          monthlyTotalsUsd: nextMonthlyTotalsUsd
         }
       },
       GlobalUsageDataSchema

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { useAppStore } from './store/useAppStore'
 import { TopBar } from './components/layout/TopBar'
@@ -13,11 +13,15 @@ import { ImageStudio } from './components/studios/ImageStudio'
 import { VideoStudio } from './components/studios/VideoStudio'
 import { VoiceStudio } from './components/studios/VoiceStudio'
 import { SegmentStudio } from './components/studios/SegmentStudio'
+import { MixedStudio } from './components/studios/mixed/MixedStudio'
+import { MixedChatList } from './components/studios/mixed/MixedChatList'
 
 function ActiveStudioView() {
   const activeStudio = useAppStore((s) => s.activeStudio)
 
   switch (activeStudio) {
+    case 'mixed':
+      return <MixedStudio />
     case 'reasoning':
       return <ReasoningStudio />
     case 'image':
@@ -97,6 +101,7 @@ export function App() {
   const setUsageDrawerOpen = useAppStore((s) => s.setUsageDrawerOpen)
   const globalError = useAppStore((s) => s.globalError)
   const clearGlobalError = useAppStore((s) => s.clearGlobalError)
+  const [mixedSidebarTab, setMixedSidebarTab] = useState<'chats' | 'assets'>('chats')
 
   useEffect(() => {
     const unsubscribe = subscribeEvents()
@@ -156,6 +161,7 @@ export function App() {
             onClick={clearGlobalError}
             className="p-0.5 rounded cursor-pointer"
             style={{ color: 'var(--text-secondary)' }}
+            aria-label="Dismiss error"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -172,7 +178,48 @@ export function App() {
               borderColor: 'var(--border-subtle)'
             }}
           >
-            <SidebarAssets />
+            {activeStudio === 'mixed' ? (
+              <>
+                <div
+                  className="flex border-b p-1.5 gap-1 shrink-0"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setMixedSidebarTab('chats')}
+                    className="flex-1 h-7 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor:
+                        mixedSidebarTab === 'chats' ? 'var(--accent-soft)' : 'transparent',
+                      color:
+                        mixedSidebarTab === 'chats'
+                          ? 'var(--accent-sky)'
+                          : 'var(--text-secondary)'
+                    }}
+                  >
+                    Chats
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMixedSidebarTab('assets')}
+                    className="flex-1 h-7 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor:
+                        mixedSidebarTab === 'assets' ? 'var(--accent-soft)' : 'transparent',
+                      color:
+                        mixedSidebarTab === 'assets'
+                          ? 'var(--accent-sky)'
+                          : 'var(--text-secondary)'
+                    }}
+                  >
+                    Assets
+                  </button>
+                </div>
+                {mixedSidebarTab === 'chats' ? <MixedChatList /> : <SidebarAssets />}
+              </>
+            ) : (
+              <SidebarAssets />
+            )}
           </div>
         )}
 
@@ -181,10 +228,10 @@ export function App() {
           style={{ backgroundColor: 'var(--bg-canvas)' }}
         >
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <FeedLayoutBar />
+            {activeStudio !== 'mixed' && <FeedLayoutBar />}
             <ActiveStudioView />
           </div>
-          <Composer />
+          {activeStudio !== 'mixed' && <Composer />}
         </main>
 
         {!inspectorCollapsed && (

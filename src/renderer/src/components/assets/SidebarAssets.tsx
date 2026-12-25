@@ -174,6 +174,19 @@ export function SidebarAssets() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [pendingDeleteAsset, isDeletingAsset])
 
+  useEffect(() => {
+    if (!noteModalOpen && !previewAsset) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (previewAsset) setPreviewAsset(null)
+        else if (noteModalOpen) setNoteModalOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [noteModalOpen, previewAsset])
+
   const attachedIds = useMemo(
     () => new Set(attachedInputs.map((a) => a.id)),
     [attachedInputs]
@@ -313,8 +326,16 @@ export function SidebarAssets() {
     return (
       <div
         key={asset.id}
+        role="button"
+        tabIndex={0}
         onClick={() => setSelectedAssetId(asset.id)}
         onDoubleClick={() => void handleOpenPreview(asset)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setSelectedAssetId(asset.id)
+          }
+        }}
         className="group relative flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer transition-colors border"
         style={{
           backgroundColor: isSelected ? 'var(--bg-hover)' : 'transparent',
@@ -418,6 +439,7 @@ export function SidebarAssets() {
           <button
             type="button"
             title="Use as Input"
+            aria-label="Use as input"
             onClick={() => attachInput(asset)}
             className="p-1 rounded hover:opacity-80 cursor-pointer"
             style={{ color: 'var(--accent-sky)' }}
@@ -428,6 +450,7 @@ export function SidebarAssets() {
             <button
               type="button"
               title="Save to References"
+              aria-label="Save to references"
               onClick={() => void promoteOutputToReference(asset.id)}
               className="p-1 rounded hover:opacity-80 cursor-pointer"
               style={{ color: 'var(--status-success)' }}
@@ -438,6 +461,7 @@ export function SidebarAssets() {
           <button
             type="button"
             title="Rename"
+            aria-label="Rename asset"
             onClick={() => {
               setRenamingAssetId(asset.id)
               setRenameDraft(asset.filename)
@@ -450,6 +474,7 @@ export function SidebarAssets() {
           <button
             type="button"
             title="Reveal in Folder"
+            aria-label="Reveal in folder"
             onClick={() => void revealAsset(asset.id)}
             className="p-1 rounded hover:opacity-80 cursor-pointer"
             style={{ color: 'var(--text-secondary)' }}
@@ -459,6 +484,7 @@ export function SidebarAssets() {
           <button
             type="button"
             title="Delete"
+            aria-label="Delete asset"
             onClick={() => setPendingDeleteAsset(asset)}
             className="p-1 rounded hover:opacity-80 cursor-pointer"
             style={{ color: 'var(--status-error)' }}
@@ -1083,6 +1109,9 @@ export function SidebarAssets() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ backgroundColor: 'rgba(0,0,0,0.65)' }}
           onClick={() => setNoteModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="text-note-modal-title"
         >
           <div
             className="w-full max-w-md rounded-xl border p-4 shadow-xl space-y-3"
@@ -1093,7 +1122,7 @@ export function SidebarAssets() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <h3 id="text-note-modal-title" className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                 New Text Reference Note
               </h3>
               <button
@@ -1163,6 +1192,9 @@ export function SidebarAssets() {
           className="fixed inset-0 z-50 flex items-center justify-center p-6"
           style={{ backgroundColor: 'rgba(0,0,0,0.75)' }}
           onClick={() => setPreviewAsset(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="asset-preview-modal-title"
         >
           <div
             className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-xl border overflow-hidden shadow-2xl"
@@ -1177,7 +1209,7 @@ export function SidebarAssets() {
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                <h3 id="asset-preview-modal-title" className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                   {previewAsset.filename}
                 </h3>
                 <p className="text-[11px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>

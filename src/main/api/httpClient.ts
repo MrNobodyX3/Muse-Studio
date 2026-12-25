@@ -88,20 +88,20 @@ export function isAbortError(error: unknown): boolean {
   return false
 }
 
-export function parseRetryAfterMs(headerValue: string | null): number | undefined {
+export function parseRetryAfterMs(headerValue: string | null, maxMs = 120_000): number | undefined {
   if (!headerValue) return undefined
   const trimmed = headerValue.trim()
   if (!trimmed) return undefined
 
   const seconds = Number(trimmed)
   if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.round(seconds * 1000)
+    return Math.min(maxMs, Math.round(seconds * 1000))
   }
 
   const parsedDate = Date.parse(trimmed)
   if (!Number.isNaN(parsedDate)) {
     const delta = parsedDate - Date.now()
-    return delta > 0 ? Math.round(delta) : 0
+    return delta > 0 ? Math.min(maxMs, Math.round(delta)) : 0
   }
 
   return undefined
@@ -147,7 +147,8 @@ export function mapErrorToMetaApiError(
   if (error instanceof MetaApiError) {
     return new MetaApiError(error.code, redact(error.message), {
       statusCode: error.statusCode,
-      retryAfterMs: error.retryAfterMs
+      retryAfterMs: error.retryAfterMs,
+      cause: error.cause
     })
   }
   if (
@@ -243,6 +244,9 @@ export class MetaHttpClient {
    * AbortController support, optional timeout, and HTTP 429 retry backoff.
    */
   async request(pathOrUrl: string, options: HttpRequestOptions = {}): Promise<Response> {
+    if (options.signal?.aborted) {
+      throw new MetaApiError('CANCELLED', 'Request was cancelled.')
+    }
     if (this.beforeRequest) {
       await this.beforeRequest()
     }
@@ -264,6 +268,7 @@ export class MetaHttpClient {
         }
         body = JSON.stringify(options.json)
       }
+      const isReplayableBody = !(typeof ReadableStream !== 'undefined' && body instanceof ReadableStream)
 
       for (let attempt = 0; ; attempt++) {
         if (options.signal?.aborted) {
@@ -314,7 +319,7 @@ export class MetaHttpClient {
           return response
         }
 
-        if (response.status === 429 && attempt < maxRetries) {
+        if (response.status === 429 && isReplayableBody && attempt < maxRetries) {
           const retryAfterHeader = parseRetryAfterMs(response.headers.get('retry-after'))
           const retryAfterMs = retryAfterHeader ?? computeBackoffMs(attempt, baseBackoffMs)
           // Drain error body so sockets can be reused cleanly.

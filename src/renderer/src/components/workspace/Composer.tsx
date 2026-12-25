@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowRight,
   FileAudio,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { DEFAULT_SUBFOLDER_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
 import type { AssetRef } from '@shared/types'
+import { estimatePreRunCost } from '../../../../shared/costEstimate'
 import { useAppStore } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
 
@@ -25,7 +26,8 @@ const PLACEHOLDER_BY_STUDIO = {
   image: 'Describe the image to generate, or describe edits to attached image(s)... (Ctrl+Enter)',
   video: 'Describe the 4–30s video clip & audio to generate from prompt or attached media... (Ctrl+Enter)',
   voice: 'Optional instructions or select an audio input for batch transcription... (Ctrl+Enter)',
-  segment: 'Enter comma-separated object prompts (e.g. "person, coffee cup, laptop")... (Ctrl+Enter)'
+  segment: 'Enter comma-separated object prompts (e.g. "person, coffee cup, laptop")... (Ctrl+Enter)',
+  mixed: 'Chat with Muse Spark — ask questions or generate images, video, and audio inline... (Ctrl+Enter)'
 } as const
 
 function ChipIcon({ asset }: { asset: AssetRef }) {
@@ -65,6 +67,8 @@ export function Composer() {
   const models = useAppStore((s) => s.models)
   const imageParams = useAppStore((s) => s.imageParams)
   const videoParams = useAppStore((s) => s.videoParams)
+  const segmentParams = useAppStore((s) => s.segmentParams)
+  const voiceParams = useAppStore((s) => s.voiceParams)
   const isRunning = useAppStore((s) => s.isRunning)
   const monthly = useAppStore((s) => s.usageSummary.monthly)
   const promptWithReasoningEnabled = useAppStore((s) => s.promptWithReasoningEnabled)
@@ -76,6 +80,7 @@ export function Composer() {
   const attachInput = useAppStore((s) => s.attachInput)
   const detachInput = useAppStore((s) => s.detachInput)
   const clearAttachedInputs = useAppStore((s) => s.clearAttachedInputs)
+  const updateVideoParams = useAppStore((s) => s.updateVideoParams)
   const setActiveSubfolder = useAppStore((s) => s.setActiveSubfolder)
   const createSubfolder = useAppStore((s) => s.createSubfolder)
   const importFilesDialog = useAppStore((s) => s.importFilesDialog)
@@ -94,6 +99,13 @@ export function Composer() {
   } | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+    }
+  }, [])
 
   const activeModelId = selectedModelByStudio[activeStudio]
   const activeModel = useMemo(
@@ -119,95 +131,41 @@ export function Composer() {
     return reasoningModels[0]?.id ?? promptReasoningModelId
   }, [reasoningModels, promptReasoningModelId])
 
-  const costEstimate = useMemo((): { label: string; tooltip: string } | null => {
-    const p = activeModel?.pricing
-    if (!p) return null
+  const refinementModel = useMemo(
+    () =>
+      models.find((m) => m.id === effectiveReasoningModelId) ??
+      getBuiltinModel(effectiveReasoningModelId),
+    [models, effectiveReasoningModelId]
+  )
 
-    let reasoningCostUsd = 0
-    let reasoningLabel = ''
-    let estInputTokens = 0
-    const estOutputTokens = 400
-    if (showPromptWithReasoning && promptWithReasoningEnabled && prompt.trim().length > 0) {
-      const rModel =
-        models.find((m) => m.id === effectiveReasoningModelId) ??
-        getBuiltinModel(effectiveReasoningModelId)
-      const rp = rModel?.pricing
-      if (rp && rp.unitType === 'tokens') {
-        estInputTokens = Math.ceil(prompt.length / 4) + 350
-        reasoningCostUsd =
-          (estInputTokens * (rp.inputPer1MTokens ?? 0) +
-            estOutputTokens * (rp.outputPer1MTokens ?? 0)) /
-          1_000_000
-        reasoningLabel = rModel?.name ?? effectiveReasoningModelId
-      }
-    }
-
-    const baseFlatTooltip =
-      "Flat-rate estimate — resolution, size, and quality do not change the unit price on Meta's API."
-    const withReasoningTooltip = (targetCostStr: string) =>
-      `Estimated breakdown: ${activeModel?.name ?? activeModelId} (${targetCostStr}) + ${reasoningLabel} prompt refinement (~$${reasoningCostUsd.toFixed(4)} for ~${estInputTokens} in / ~${estOutputTokens} out est. tokens). Target unit price is flat-rate; token usage is an estimate.`
-
-    if (p.unitType === 'image' && p.perImage) {
-      const count = imageParams.count ?? 1
-      const targetCost = count * p.perImage
-      const total = targetCost + reasoningCostUsd
-      return {
-        label: `~$${total.toFixed(reasoningCostUsd > 0 ? 4 : 3)}`,
-        tooltip:
-          reasoningCostUsd > 0
-            ? withReasoningTooltip(`~$${targetCost.toFixed(3)}`)
-            : baseFlatTooltip
-      }
-    }
-    if (p.unitType === 'video_second' && p.perVideoSecond) {
-      const secs = videoParams.durationSeconds ?? 5
-      const targetCost = secs * p.perVideoSecond
-      const total = targetCost + reasoningCostUsd
-      return {
-        label: `~$${total.toFixed(reasoningCostUsd > 0 ? 3 : 2)}`,
-        tooltip:
-          reasoningCostUsd > 0
-            ? withReasoningTooltip(`~$${targetCost.toFixed(2)}`)
-            : baseFlatTooltip
-      }
-    }
-    if (p.unitType === 'sam_image' && p.per1KSamImages) {
-      const targetCost = p.per1KSamImages / 1000
-      if (reasoningCostUsd > 0) {
-        return {
-          label: `~$${(targetCost + reasoningCostUsd).toFixed(4)}`,
-          tooltip: withReasoningTooltip(`~$${targetCost.toFixed(4)}/img`)
-        }
-      }
-      return {
-        label: `~$${targetCost.toFixed(4)}/img`,
-        tooltip: baseFlatTooltip
-      }
-    }
-    if (p.unitType === 'audio_minute' && p.perAudioMinute) {
-      return {
-        label: `$${p.perAudioMinute.toFixed(3)}/min`,
-        tooltip: baseFlatTooltip
-      }
-    }
-    if (p.unitType === 'tokens' && p.inputPer1MTokens !== undefined) {
-      return {
-        label: `$${p.inputPer1MTokens}/$${p.outputPer1MTokens ?? 0} per 1M`,
-        tooltip: baseFlatTooltip
-      }
-    }
-    return null
-  }, [
-    activeModel,
-    activeModelId,
-    imageParams.count,
-    videoParams.durationSeconds,
-    showPromptWithReasoning,
-    promptWithReasoningEnabled,
-    prompt,
-    models,
-    effectiveReasoningModelId
-  ])
+  const costEstimate = useMemo(
+    () =>
+      estimatePreRunCost({
+        model: activeModel,
+        studioMode: activeStudio,
+        attachedInputs,
+        videoParams,
+        imageParams,
+        segmentParams,
+        voiceParams,
+        promptText: prompt,
+        promptWithReasoning: showPromptWithReasoning && promptWithReasoningEnabled,
+        refinementModel
+      }),
+    [
+      activeModel,
+      activeStudio,
+      attachedInputs,
+      videoParams,
+      imageParams,
+      segmentParams,
+      voiceParams,
+      prompt,
+      showPromptWithReasoning,
+      promptWithReasoningEnabled,
+      refinementModel
+    ]
+  )
 
   const folderOptions = useMemo(() => {
     const resolvedStudio = activeModel?.studioMode ?? activeStudio
@@ -220,6 +178,16 @@ export function Composer() {
   const defaultModelFolder = DEFAULT_SUBFOLDER_BY_STUDIO[activeModel?.studioMode ?? activeStudio]
   const displayedFolder = activeSubfolder || defaultModelFolder
   const isCustomFolder = subfolderManuallyOverridden && displayedFolder !== defaultModelFolder
+
+  const isVideoExtendMode = activeStudio === 'video' && videoParams.mode === 'extend'
+  const extendSourceAsset = useMemo(() => {
+    if (!isVideoExtendMode) return null
+    if (videoParams.extendFromAssetId) {
+      const explicit = attachedInputs.find((a) => a.id === videoParams.extendFromAssetId)
+      if (explicit) return explicit
+    }
+    return attachedInputs.find((a) => a.modality === 'video') ?? null
+  }, [isVideoExtendMode, videoParams.extendFromAssetId, attachedInputs])
 
   const isBudgetBlocked = Boolean(monthly.limitExceeded)
   const canRun =
@@ -341,6 +309,39 @@ export function Composer() {
         borderColor: 'var(--border-subtle)'
       }}
     >
+      {/* Video Extend Mode Banner */}
+      {isVideoExtendMode && extendSourceAsset && (
+        <div
+          className="flex items-center justify-between gap-3 rounded-lg border px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            borderColor: 'var(--accent-border)',
+            color: 'var(--text-primary)'
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <FileVideo className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+            <span className="truncate text-[11px]">
+              <strong style={{ color: 'var(--accent-sky)' }}>Extend Mode:</strong> Extending from{' '}
+              <span className="font-mono font-semibold">{extendSourceAsset.filename}</span> · sent as{' '}
+              <code className="font-mono">previous_video</code>, not a reference
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => updateVideoParams({ mode: 'generate', extendFromAssetId: undefined })}
+            className="shrink-0 px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer hover:opacity-90"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)'
+            }}
+          >
+            Use as Reference
+          </button>
+        </div>
+      )}
+
       {/* Attached Input Chips (References & Prior Outputs) */}
       {attachedInputs.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -350,46 +351,80 @@ export function Composer() {
           >
             Inputs ({attachedInputs.length})
           </span>
-          {attachedInputs.map((asset) => (
-            <div
-              key={asset.id}
-              onClick={() => setSelectedAssetId(asset.id)}
-              className="flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-md border text-[11px] max-w-[200px] cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor:
-                  asset.kind === 'output' ? 'var(--accent-border)' : 'var(--border-subtle)',
-                color: 'var(--text-primary)'
-              }}
-              title={`${asset.kind}: ${asset.relativePath}`}
-            >
-              <ChipIcon asset={asset} />
-              <span className="truncate font-medium">{asset.filename}</span>
-              <span
-                className="text-[9px] uppercase px-1 rounded shrink-0"
+          {attachedInputs.map((asset) => {
+            const isExtendSource = isVideoExtendMode && extendSourceAsset?.id === asset.id
+            return (
+              <div
+                key={asset.id}
+                onClick={() => setSelectedAssetId(asset.id)}
+                className="flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-md border text-[11px] max-w-[240px] cursor-pointer"
                 style={{
-                  backgroundColor:
-                    asset.kind === 'output' ? 'var(--accent-soft)' : 'var(--bg-hover)',
-                  color:
-                    asset.kind === 'output' ? 'var(--accent-sky)' : 'var(--text-muted)'
+                  backgroundColor: isExtendSource ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                  borderColor:
+                    isExtendSource || asset.kind === 'output'
+                      ? 'var(--accent-border)'
+                      : 'var(--border-subtle)',
+                  color: 'var(--text-primary)'
                 }}
+                title={
+                  isExtendSource
+                    ? 'Sent as previous_video (continuation source, not a reference)'
+                    : `${asset.kind}: ${asset.relativePath}`
+                }
               >
-                {asset.kind === 'output' ? 'out' : 'ref'}
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  detachInput(asset.id)
-                }}
-                className="p-0.5 rounded hover:opacity-80 cursor-pointer shrink-0"
-                style={{ color: 'var(--text-muted)' }}
-                title="Remove input"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          ))}
+                <ChipIcon asset={asset} />
+                <span className="truncate font-medium">{asset.filename}</span>
+                {isExtendSource ? (
+                  <span
+                    className="text-[9px] uppercase font-semibold px-1 rounded shrink-0"
+                    style={{
+                      backgroundColor: 'var(--accent-primary)',
+                      color: '#ffffff'
+                    }}
+                  >
+                    Extend Source
+                  </span>
+                ) : activeStudio === 'video' ? (
+                  <span
+                    className="text-[9px] uppercase px-1 rounded shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-hover)',
+                      color: 'var(--text-muted)'
+                    }}
+                  >
+                    Ref
+                  </span>
+                ) : (
+                  <span
+                    className="text-[9px] uppercase px-1 rounded shrink-0"
+                    style={{
+                      backgroundColor:
+                        asset.kind === 'output' ? 'var(--accent-soft)' : 'var(--bg-hover)',
+                      color:
+                        asset.kind === 'output' ? 'var(--accent-sky)' : 'var(--text-muted)'
+                    }}
+                  >
+                    {asset.kind === 'output' ? 'out' : 'ref'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    detachInput(asset.id)
+                    if (isExtendSource) {
+                      updateVideoParams({ mode: 'generate', extendFromAssetId: undefined })
+                    }
+                  }}
+                  className="p-0.5 rounded hover:opacity-80 cursor-pointer shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={isExtendSource ? 'Remove extend source & exit Extend mode' : 'Remove input'}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )
+          })}
           {attachedInputs.length > 1 && (
             <button
               type="button"
@@ -597,14 +632,26 @@ export function Composer() {
               updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)
             }
           }}
+          onFocus={() => {
+            if (blurTimerRef.current) {
+              clearTimeout(blurTimerRef.current)
+              blurTimerRef.current = null
+            }
+          }}
           onBlur={() => {
-            setTimeout(() => setMentionState(null), 120)
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+            blurTimerRef.current = setTimeout(() => {
+              setMentionState(null)
+              blurTimerRef.current = null
+            }, 120)
           }}
           onKeyDown={handleKeyDown}
           rows={2}
           placeholder={
             activeProject
-              ? PLACEHOLDER_BY_STUDIO[activeStudio]
+              ? isVideoExtendMode
+                ? 'Describe what happens next to continue this video... (Ctrl+Enter)'
+                : PLACEHOLDER_BY_STUDIO[activeStudio]
               : 'Open a project folder first to run Muse models...'
           }
           disabled={!activeProject}
@@ -758,9 +805,15 @@ export function Composer() {
               <span
                 className="text-sm font-mono font-semibold tabular-nums px-3 py-1 rounded-full border"
                 style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  borderColor: 'var(--accent-border)',
-                  color: 'var(--text-primary)'
+                  backgroundColor: costEstimate.hasUnknownInputDuration
+                    ? 'var(--status-warning-soft, var(--accent-soft))'
+                    : 'var(--accent-soft)',
+                  borderColor: costEstimate.hasUnknownInputDuration
+                    ? 'var(--status-warning)'
+                    : 'var(--accent-border)',
+                  color: costEstimate.hasUnknownInputDuration
+                    ? 'var(--status-warning)'
+                    : 'var(--text-primary)'
                 }}
                 title={costEstimate.tooltip}
               >
@@ -793,7 +846,7 @@ export function Composer() {
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{ backgroundColor: 'var(--accent-primary)' }}
               >
-                Run
+                {isVideoExtendMode ? 'Extend' : 'Run'}
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}

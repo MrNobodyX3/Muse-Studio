@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronUp,
@@ -31,6 +31,26 @@ export function ImageStudio() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const renameHandledRef = useRef(false)
+
+  useEffect(() => {
+    if (!lightboxAsset) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxAsset(null)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [lightboxAsset])
+
+  const commitRename = (asset: AssetRef, cancel = false) => {
+    if (renameHandledRef.current) return
+    renameHandledRef.current = true
+    const next = renameDraft.trim()
+    setRenamingId(null)
+    if (!cancel && next && next !== asset.filename) {
+      void renameAsset(asset.id, next)
+    }
+  }
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => {
@@ -133,6 +153,8 @@ export function ImageStudio() {
                   >
                     {/* Image Canvas */}
                     <div
+                      role="button"
+                      tabIndex={0}
                       className={`relative overflow-hidden cursor-pointer ${
                         feedLayout === 'gallery'
                           ? 'aspect-square'
@@ -142,6 +164,12 @@ export function ImageStudio() {
                       }`}
                       style={{ backgroundColor: 'var(--bg-input)' }}
                       onClick={() => setLightboxAsset(asset)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setLightboxAsset(asset)
+                        }
+                      }}
                     >
                       <img
                         src={asset.url}
@@ -191,23 +219,13 @@ export function ImageStudio() {
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault()
-                                const next = renameDraft.trim()
-                                setRenamingId(null)
-                                if (next && next !== asset.filename) {
-                                  void renameAsset(asset.id, next)
-                                }
+                                commitRename(asset)
                               } else if (e.key === 'Escape') {
                                 e.preventDefault()
-                                setRenamingId(null)
+                                commitRename(asset, true)
                               }
                             }}
-                            onBlur={() => {
-                              const next = renameDraft.trim()
-                              setRenamingId(null)
-                              if (next && next !== asset.filename) {
-                                void renameAsset(asset.id, next)
-                              }
-                            }}
+                            onBlur={() => commitRename(asset)}
                             className="min-w-0 flex-1 text-xs font-mono px-1.5 py-0.5 rounded border outline-none"
                             style={{
                               backgroundColor: 'var(--bg-input)',
@@ -229,6 +247,7 @@ export function ImageStudio() {
                             type="button"
                             title="Rename file"
                             onClick={() => {
+                              renameHandledRef.current = false
                               setRenamingId(asset.id)
                               setRenameDraft(asset.filename)
                             }}

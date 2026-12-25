@@ -34,7 +34,18 @@ export function SegmentStudio() {
   const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(() => new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const renameHandledRef = useRef(false)
   const imgRef = useRef<HTMLImageElement | null>(null)
+
+  const commitRename = (out: AssetRef, cancel = false) => {
+    if (renameHandledRef.current) return
+    renameHandledRef.current = true
+    const next = renameDraft.trim()
+    setRenamingId(null)
+    if (!cancel && next && next !== out.filename) {
+      void renameAsset(out.id, next)
+    }
+  }
 
   const toggleRunExpanded = (id: string) => {
     setExpandedRunIds((prev) => {
@@ -69,7 +80,7 @@ export function SegmentStudio() {
   }, [assets])
 
   const getRelativeCoords = (e: MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
+    const rect = imgRef.current?.getBoundingClientRect() ?? e.currentTarget.getBoundingClientRect()
     const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
     const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
     return { x, y }
@@ -362,23 +373,13 @@ export function SegmentStudio() {
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
                                     e.preventDefault()
-                                    const next = renameDraft.trim()
-                                    setRenamingId(null)
-                                    if (next && next !== out.filename) {
-                                      void renameAsset(out.id, next)
-                                    }
+                                    commitRename(out)
                                   } else if (e.key === 'Escape') {
                                     e.preventDefault()
-                                    setRenamingId(null)
+                                    commitRename(out, true)
                                   }
                                 }}
-                                onBlur={() => {
-                                  const next = renameDraft.trim()
-                                  setRenamingId(null)
-                                  if (next && next !== out.filename) {
-                                    void renameAsset(out.id, next)
-                                  }
-                                }}
+                                onBlur={() => commitRename(out)}
                                 className="w-40 text-xs font-mono px-1.5 py-0.5 rounded border outline-none"
                                 style={{
                                   backgroundColor: 'var(--bg-input)',
@@ -404,6 +405,7 @@ export function SegmentStudio() {
                             <button
                               type="button"
                               onClick={() => {
+                                renameHandledRef.current = false
                                 setRenamingId(out.id)
                                 setRenameDraft(out.filename)
                               }}

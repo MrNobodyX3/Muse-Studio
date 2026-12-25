@@ -8,9 +8,13 @@ import type {
   AssetTextContent,
   ConnectionTestResult,
   IpcResult,
+  MixedChatEvent,
+  MixedChatSession,
+  MixedChatSummary,
   ModelInfo,
   ProjectsChangedEvent,
   ProjectSummary,
+  ReasoningEffort,
   RealtimeSendRequest,
   RealtimeStartRequest,
   RealtimeStartResult,
@@ -88,7 +92,18 @@ export const IPC_CHANNELS = {
   // Updates
   UPDATES_GET_STATUS: 'updates:getStatus',
   UPDATES_CHECK: 'updates:check',
-  UPDATES_DOWNLOAD_AND_INSTALL: 'updates:downloadAndInstall'
+  UPDATES_DOWNLOAD_AND_INSTALL: 'updates:downloadAndInstall',
+
+  // Mixed Spark Chat
+  MIXED_CHAT_LIST: 'mixedChat:list',
+  MIXED_CHAT_GET: 'mixedChat:get',
+  MIXED_CHAT_CREATE: 'mixedChat:create',
+  MIXED_CHAT_RENAME: 'mixedChat:rename',
+  MIXED_CHAT_DELETE: 'mixedChat:delete',
+  MIXED_CHAT_SEND: 'mixedChat:send',
+  MIXED_CHAT_ANSWER: 'mixedChat:answer',
+  MIXED_CHAT_RETRY_GEN: 'mixedChat:retryGeneration',
+  MIXED_CHAT_CANCEL: 'mixedChat:cancel'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
@@ -101,7 +116,8 @@ export const IPC_EVENTS = {
   ASSETS_UPDATED: 'assets:updated',
   RUNS_STREAM_EVENT: 'runs:streamEvent',
   USAGE_UPDATED: 'usage:updated',
-  UPDATES_STATUS: 'updates:status'
+  UPDATES_STATUS: 'updates:status',
+  MIXED_CHAT_EVENT: 'mixedChat:event'
 } as const
 
 export type IpcEventChannel = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS]
@@ -197,5 +213,45 @@ export interface MuseApi {
     check(): Promise<IpcResult<UpdateStatus>>
     downloadAndInstall(): Promise<IpcResult<UpdateStatus>>
     onStatus(listener: (status: UpdateStatus) => void): UnsubscribeFn
+  }
+  mixedChat: {
+    list(input: { projectId: string }): Promise<IpcResult<MixedChatSummary[]>>
+    get(input: { projectId: string; chatId: string }): Promise<IpcResult<MixedChatSession>>
+    create(input: {
+      projectId: string
+      title?: string
+      sparkModelId?: string
+      systemPrompt?: string
+    }): Promise<IpcResult<MixedChatSession>>
+    rename(input: {
+      projectId: string
+      chatId: string
+      title: string
+    }): Promise<IpcResult<MixedChatSummary>>
+    delete(input: { projectId: string; chatId: string }): Promise<IpcResult<boolean>>
+    send(input: {
+      projectId: string
+      chatId: string
+      text: string
+      attachmentAssetIds?: string[]
+      sparkModelId?: string
+      reasoningEffort?: ReasoningEffort
+    }): Promise<IpcResult<MixedChatSession>>
+    answer(input: {
+      projectId: string
+      chatId: string
+      messageId: string
+      answers: Record<string, string | string[]>
+      sparkModelId?: string
+      reasoningEffort?: ReasoningEffort
+    }): Promise<IpcResult<MixedChatSession>>
+    retryGeneration(input: {
+      projectId: string
+      chatId: string
+      messageId: string
+      generationId: string
+    }): Promise<IpcResult<MixedChatSession>>
+    cancel(input: { projectId: string; chatId: string }): Promise<IpcResult<boolean>>
+    onEvent(listener: (event: MixedChatEvent) => void): UnsubscribeFn
   }
 }

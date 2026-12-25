@@ -6,7 +6,9 @@ import type {
   UsageMetrics
 } from '@shared/types'
 import { MetaApiError, MetaHttpClient, type RetryInfo } from './httpClient'
-import type { ResolvedInputAsset } from './reasoningApi'
+import { uploadFileIfLarge, type ResolvedInputAsset } from './reasoningApi'
+
+const SEGMENT_FILE_UPLOAD_THRESHOLD_BYTES = 10 * 1024 * 1024 // 10 MB
 
 export interface SegmentRunOptions {
   modelId?: string
@@ -160,7 +162,6 @@ export async function runSegmentation(
 
   const buffer = await readFile(absolutePath)
   const mimeType = asset.mimeType || (asset.modality === 'video' ? 'video/mp4' : 'image/png')
-  const dataUri = `data:${mimeType};base64,${buffer.toString('base64')}`
 
   const textPrompts = [
     ...(params.textPrompts ?? []),
@@ -178,15 +179,25 @@ export async function runSegmentation(
         ...(params.boxes && params.boxes.length > 0 ? { boxes: params.boxes } : {}),
         ...(params.frameCount !== undefined ? { frame_count: params.frameCount } : {})
       })
-    : (textPrompts[0] ?? '')
+    : textPrompts.join(', ')
+
+  let mediaPart: Record<string, unknown>
+  if (buffer.byteLength > SEGMENT_FILE_UPLOAD_THRESHOLD_BYTES) {
+    const fileId = await uploadFileIfLarge(client, asset, buffer, options.signal)
+    mediaPart = { type: 'input_file', file_id: fileId }
+  } else {
+    const dataUri = `data:${mimeType};base64,${buffer.toString('base64')}`
+    mediaPart =
+      asset.modality === 'image'
+        ? { type: 'input_image', image_url: dataUri }
+        : { type: 'input_file', filename: asset.filename, file_data: dataUri }
+  }
 
   const contentParts: Array<Record<string, unknown>> = [
     ...(inputText
       ? [{ type: 'input_text', text: inputText }]
       : []),
-    asset.modality === 'image'
-      ? { type: 'input_image', image_url: dataUri }
-      : { type: 'input_file', filename: asset.filename, file_data: dataUri }
+    mediaPart
   ]
 
   const response = await client.requestJson<Record<string, unknown>>('/responses', {

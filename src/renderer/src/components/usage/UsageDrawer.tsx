@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
   ChevronDown,
@@ -188,11 +188,19 @@ function MonthlyBudgetSection() {
   const [validationError, setValidationError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
+  const prevOpenRef = useRef(false)
+  const prevMonthKeyRef = useRef(monthly.monthKey)
 
   useEffect(() => {
-    setCurrentCostInput(formatInputValue(monthly.effectiveCostUsd))
-    setLimitInput(formatInputValue(monthly.limitUsd))
-    setValidationError(null)
+    const justOpened = open && !prevOpenRef.current
+    const monthChanged = monthly.monthKey !== prevMonthKeyRef.current
+    prevOpenRef.current = open
+    prevMonthKeyRef.current = monthly.monthKey
+    if (justOpened || monthChanged) {
+      setCurrentCostInput(formatInputValue(monthly.effectiveCostUsd))
+      setLimitInput(formatInputValue(monthly.limitUsd))
+      setValidationError(null)
+    }
   }, [open, monthly.monthKey, monthly.effectiveCostUsd, monthly.limitUsd])
 
   const hasLimit =
@@ -657,6 +665,9 @@ export function UsageDrawer() {
         onClick={() => setOpen(false)}
       />
       <aside
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="usage-drawer-title"
         className="relative w-full max-w-[540px] h-full border-l flex flex-col"
         style={{
           backgroundColor: 'var(--bg-surface)',
@@ -672,6 +683,7 @@ export function UsageDrawer() {
           <div className="flex items-center gap-2">
             <Coins className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
             <h2
+              id="usage-drawer-title"
               className="text-sm font-semibold"
               style={{ color: 'var(--text-primary)' }}
             >

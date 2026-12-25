@@ -100,6 +100,73 @@ describe('createVideoJob', () => {
     expect(parsed.ratio).toBe('16:9')
   })
 
+  it('sends previous_video in extend mode and keeps extra videos in reference_videos', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'muse-video-extend-'))
+    tempDirs.push(dir)
+    const srcPath = join(dir, 'source.mp4')
+    const refPath = join(dir, 'style.mp4')
+    await writeFile(srcPath, Buffer.from('source-video-bytes'))
+    await writeFile(refPath, Buffer.from('ref-video-bytes'))
+
+    const srcAsset: AssetRef = {
+      id: 'vid-src',
+      projectId: 'proj-1',
+      kind: 'output',
+      modality: 'video',
+      filename: 'source.mp4',
+      relativePath: 'outputs/video/source.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 18,
+      sha256: 'src',
+      createdAt: '2026-12-24T00:00:00.000Z',
+      url: 'muse-asset://proj-1/vid-src',
+      metadata: { durationSec: 5 }
+    }
+    const refAsset: AssetRef = {
+      id: 'vid-ref',
+      projectId: 'proj-1',
+      kind: 'reference',
+      modality: 'video',
+      filename: 'style.mp4',
+      relativePath: 'references/style.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 15,
+      sha256: 'ref',
+      createdAt: '2026-12-24T00:00:00.000Z',
+      url: 'muse-asset://proj-1/vid-ref'
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'vid-ext-1', status: 'queued' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    await createVideoJob(client, {
+      modelId: 'muse-video-2.0',
+      prompt: 'Continue the camera pan smoothly',
+      params: { mode: 'extend', extendFromAssetId: 'vid-src', durationSeconds: 6, aspectRatio: '16:9' },
+      inputAssets: [
+        { asset: refAsset, absolutePath: refPath },
+        { asset: srcAsset, absolutePath: srcPath }
+      ]
+    })
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const parsed = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(parsed.previous_video).toEqual({
+      video_url: `data:video/mp4;base64,${Buffer.from('source-video-bytes').toString('base64')}`
+    })
+    expect(parsed.reference_videos).toEqual([
+      { video_url: `data:video/mp4;base64,${Buffer.from('ref-video-bytes').toString('base64')}` }
+    ])
+  })
+
   it('editImages sends JSON images[] with image_url data URLs (not FormData)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'muse-image-test-'))
     tempDirs.push(dir)

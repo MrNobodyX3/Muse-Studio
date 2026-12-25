@@ -80,7 +80,14 @@ export function mergeModelsWithCatalog(liveEntries: LiveModelEntry[]): ModelInfo
         studioMode: inferred.studioMode,
         description: live.description ?? 'Model discovered from live Meta Model API.',
         contextWindow: live.context_window ?? live.context_length,
-        inputModalities: inferred.capability === 'image' ? ['text', 'image'] : ['text'],
+        inputModalities:
+          inferred.capability === 'image'
+            ? ['text', 'image']
+            : inferred.capability === 'video'
+              ? ['text', 'image', 'video']
+              : inferred.capability === 'voice_asr' || inferred.capability === 'voice_realtime'
+                ? ['audio', 'text']
+                : ['text'],
         outputModalities:
           inferred.capability === 'image'
             ? ['image']

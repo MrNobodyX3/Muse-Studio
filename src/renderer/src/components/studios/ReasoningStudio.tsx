@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -30,6 +30,10 @@ function ReasoningDrawer({
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen || isStreaming)
+
+  useEffect(() => {
+    if (isStreaming) setOpen(true)
+  }, [isStreaming])
 
   if (!text.trim()) return null
 
@@ -88,6 +92,13 @@ export function ReasoningStudio() {
   const pushToast = useAppStore((s) => s.pushToast)
 
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const assetMap = useMemo(() => {
     const map = new Map<string, AssetRef>()
@@ -109,7 +120,11 @@ export function ReasoningStudio() {
       await navigator.clipboard.writeText(text)
       setCopiedId(id)
       pushToast('success', 'Copied response to clipboard.')
-      setTimeout(() => setCopiedId(null), 1800)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedId(null)
+        copyTimerRef.current = null
+      }, 1800)
     } catch {
       pushToast('error', 'Failed to copy text.')
     }

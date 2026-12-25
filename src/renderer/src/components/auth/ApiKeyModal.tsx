@@ -117,6 +117,9 @@ export function ApiKeyModal() {
         onClick={handleClose}
       />
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="api-key-modal-title"
         className="relative w-full max-w-md rounded-2xl border overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-surface)',
@@ -141,6 +144,7 @@ export function ApiKeyModal() {
             </div>
             <div>
               <h2
+                id="api-key-modal-title"
                 className="text-sm font-semibold"
                 style={{ color: 'var(--text-primary)' }}
               >

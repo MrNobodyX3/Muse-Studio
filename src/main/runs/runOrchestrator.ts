@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  BUILTIN_MODEL_CATALOG,
   clampRunRequestParamsForModel,
   DEFAULT_MODEL_BY_STUDIO,
   DEFAULT_SUBFOLDER_BY_STUDIO,
@@ -195,6 +196,13 @@ export class RunOrchestrator {
     return getApiStatus(this.httpClient)
   }
 
+  listModels(): ModelInfo[] {
+    if (this.cachedModels.size === 0) {
+      return [...BUILTIN_MODEL_CATALOG]
+    }
+    return Array.from(this.cachedModels.values())
+  }
+
   async syncModels(): Promise<ModelInfo[]> {
     const models = await syncModels(this.httpClient)
     this.cachedModels.clear()
@@ -226,7 +234,6 @@ export class RunOrchestrator {
     const controller = this.activeControllers.get(runId)
     if (!controller) return false
     controller.abort()
-    this.activeControllers.delete(runId)
     return true
   }
 
@@ -276,6 +283,7 @@ export class RunOrchestrator {
     })
 
     const onRetry = (info: RetryInfo) => {
+      if (controller.signal.aborted) return
       record.status = 'retrying'
       record.retryCount = info.attempt
       record.updatedAt = new Date().toISOString()
@@ -401,7 +409,7 @@ export class RunOrchestrator {
         let reasoningAcc = ''
         const result = await runReasoning(this.httpClient, {
           modelId: request.modelId,
-          prompt: request.prompt,
+          prompt: normalizedRequest.prompt,
           params: normalizedRequest.reasoning,
           assets: inputAssets,
           signal: controller.signal,
@@ -441,7 +449,7 @@ export class RunOrchestrator {
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
-              prompt: request.prompt.slice(0, 300)
+              prompt: normalizedRequest.prompt.slice(0, 300)
             }
           })
           record.outputAssetIds.push(saved.id)
@@ -753,76 +761,97 @@ export class RunOrchestrator {
     }
     this.storeRun(record)
 
-    const result = await this.realtimeManager.startSession(request, runId, outputSubfolder, {
-      onState: (state, message) => {
-        this.emit({
-          runId,
-          projectId: request.projectId,
-          studioMode: 'voice',
-          type: 'realtime_state',
-          timestamp: new Date().toISOString(),
-          sessionId: request.sessionId,
-          message,
-          status: state === 'connected' ? 'streaming' : state === 'connecting' ? 'running' : 'completed'
-        })
-      },
-      onTranscript: ({ text, speaker, isFinal }) => {
-        this.emit({
-          runId,
-          projectId: request.projectId,
-          studioMode: 'voice',
-          type: 'realtime_transcript',
-          timestamp: new Date().toISOString(),
-          delta: text,
-          speaker,
-          isFinal
-        })
-      },
-      onAudio: ({ audioBase64, mimeType }) => {
-        this.emit({
-          runId,
-          projectId: request.projectId,
-          studioMode: 'voice',
-          type: 'realtime_audio',
-          timestamp: new Date().toISOString(),
-          audioBase64,
-          mimeType
-        })
-      },
-      onError: (err) => {
-        this.emit({
-          runId,
-          projectId: request.projectId,
-          studioMode: 'voice',
-          type: 'error',
-          timestamp: new Date().toISOString(),
-          error: err.toPayload(),
-          message: err.message
-        })
-      },
-      onClose: (summary) => {
-        void this.finalizeRealtimeRun(summary)
-      }
-    })
-
-    this.realtimeRunMeta.set(result.sessionId, {
+    const metaKey = request.sessionId || runId
+    this.realtimeRunMeta.set(metaKey, {
       runId,
       projectId: request.projectId,
       modelId: request.modelId,
       outputSubfolder
     })
+
+    let result: RealtimeStartResult
+    try {
+      result = await this.realtimeManager.startSession(request, runId, outputSubfolder, {
+        onState: (state, message) => {
+          this.emit({
+            runId,
+            projectId: request.projectId,
+            studioMode: 'voice',
+            type: 'realtime_state',
+            timestamp: new Date().toISOString(),
+            sessionId: request.sessionId,
+            message,
+            status: state === 'connected' ? 'streaming' : state === 'connecting' ? 'running' : 'completed'
+          })
+        },
+        onTranscript: ({ text, speaker, isFinal }) => {
+          this.emit({
+            runId,
+            projectId: request.projectId,
+            studioMode: 'voice',
+            type: 'realtime_transcript',
+            timestamp: new Date().toISOString(),
+            delta: text,
+            speaker,
+            isFinal
+          })
+        },
+        onAudio: ({ audioBase64, mimeType }) => {
+          this.emit({
+            runId,
+            projectId: request.projectId,
+            studioMode: 'voice',
+            type: 'realtime_audio',
+            timestamp: new Date().toISOString(),
+            audioBase64,
+            mimeType
+          })
+        },
+        onError: (err) => {
+          this.emit({
+            runId,
+            projectId: request.projectId,
+            studioMode: 'voice',
+            type: 'error',
+            timestamp: new Date().toISOString(),
+            error: err.toPayload(),
+            message: err.message
+          })
+        },
+        onClose: (summary) => {
+          this.finalizeRealtimeRun(summary, metaKey).catch(() => {
+            // Avoid unhandled rejections during WebSocket close teardown.
+          })
+        }
+      })
+    } catch (error) {
+      this.realtimeRunMeta.delete(metaKey)
+      throw error
+    }
+
+    if (result.sessionId !== metaKey && this.realtimeRunMeta.has(metaKey)) {
+      const meta = this.realtimeRunMeta.get(metaKey)!
+      this.realtimeRunMeta.delete(metaKey)
+      this.realtimeRunMeta.set(result.sessionId, meta)
+    }
     return result
   }
 
-  private async finalizeRealtimeRun(summary: {
-    sessionId: string
-    runId: string
-    durationSeconds: number
-    transcript: string
-    endpoint: string
-  }): Promise<void> {
-    const meta = this.realtimeRunMeta.get(summary.sessionId)
-    this.realtimeRunMeta.delete(summary.sessionId)
+  private async finalizeRealtimeRun(
+    summary: {
+      sessionId: string
+      runId: string
+      durationSeconds: number
+      transcript: string
+      endpoint: string
+    },
+    metaKey?: string
+  ): Promise<void> {
+    const key = this.realtimeRunMeta.has(summary.sessionId) ? summary.sessionId : metaKey
+    const meta = key ? this.realtimeRunMeta.get(key) : undefined
+    if (key) {
+      this.realtimeRunMeta.delete(key)
+    }
     if (!meta) return
 
     const record = this.getRun(meta.projectId, meta.runId)
@@ -877,7 +906,11 @@ export class RunOrchestrator {
     record.costUsd = costUsd
     this.storeRun(record)
 
-    await this.recordRunLedger(record, summary.endpoint, usage, costUsd, 'Realtime session')
+    try {
+      await this.recordRunLedger(record, summary.endpoint, usage, costUsd, 'Realtime session')
+    } catch {
+      // Ignore ledger write errors on session close so 'completed' still emits.
+    }
     this.emit({
       runId: meta.runId,
       projectId: meta.projectId,

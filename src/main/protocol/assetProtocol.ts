@@ -89,6 +89,16 @@ export function registerAssetProtocolHandler(assetManager: AssetManager): void {
       const fileStat = await stat(absolutePath)
       const totalSize = fileStat.size
       const contentType = asset.mimeType || 'application/octet-stream'
+      const normalizedMime = contentType.toLowerCase().split(';')[0].trim()
+      const baseHeaders: Record<string, string> = {
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      }
+      if (normalizedMime === 'text/html' || normalizedMime === 'image/svg+xml') {
+        baseHeaders['Content-Security-Policy'] = 'sandbox'
+      }
 
       const rangeHeader = request.headers.get('range')
       if (rangeHeader) {
@@ -112,11 +122,9 @@ export function registerAssetProtocolHandler(assetManager: AssetManager): void {
         return new Response(webStream, {
           status: 206,
           headers: {
-            'Content-Type': contentType,
+            ...baseHeaders,
             'Content-Length': String(chunkSize),
-            'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`,
-            'Accept-Ranges': 'bytes',
-            'Cache-Control': 'no-store'
+            'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`
           }
         })
       }
@@ -127,10 +135,8 @@ export function registerAssetProtocolHandler(assetManager: AssetManager): void {
       return new Response(webStream, {
         status: 200,
         headers: {
-          'Content-Type': contentType,
-          'Content-Length': String(totalSize),
-          'Accept-Ranges': 'bytes',
-          'Cache-Control': 'no-store'
+          ...baseHeaders,
+          'Content-Length': String(totalSize)
         }
       })
     } catch {

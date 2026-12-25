@@ -261,13 +261,24 @@ export async function createVideoJob(
     const imageRefs: Array<{ image_url: string }> = []
     const videoRefs: Array<{ video_url: string }> = []
     const audioRefs: Array<{ audio_url: string }> = []
+    let previousVideo: { video_url: string } | undefined
+
+    const extendTargetId =
+      params.mode === 'extend'
+        ? params.extendFromAssetId ??
+          inputAssets.find((item) => item.asset.modality === 'video')?.asset.id
+        : undefined
 
     for (const item of inputAssets) {
       const buffer = await readFile(item.absolutePath)
       const mimeType = item.asset.mimeType || 'application/octet-stream'
       const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
       if (item.asset.modality === 'video') {
-        videoRefs.push({ video_url: dataUrl })
+        if (params.mode === 'extend' && !previousVideo && item.asset.id === extendTargetId) {
+          previousVideo = { video_url: dataUrl }
+        } else {
+          videoRefs.push({ video_url: dataUrl })
+        }
       } else if (item.asset.modality === 'audio') {
         audioRefs.push({ audio_url: dataUrl })
       } else {
@@ -275,6 +286,9 @@ export async function createVideoJob(
       }
     }
 
+    if (previousVideo) {
+      body.previous_video = previousVideo
+    }
     if (imageRefs.length > 0) {
       body.reference_images = imageRefs
     }

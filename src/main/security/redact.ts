@@ -64,7 +64,14 @@ export function redactObject<T>(value: T): T {
         lower === 'authorization' ||
         lower === 'x-api-key' ||
         lower === 'apikey' ||
-        lower === 'api_key'
+        lower === 'api_key' ||
+        lower === 'meta_api_key' ||
+        lower === 'meta-api-key' ||
+        lower === 'token' ||
+        lower === 'access_token' ||
+        lower === 'client_secret' ||
+        lower === 'cookie' ||
+        lower === 'set-cookie'
       ) {
         out[key] = '[REDACTED]'
       } else {

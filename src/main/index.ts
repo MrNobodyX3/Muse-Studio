@@ -1,5 +1,6 @@
 import { app, BrowserWindow, session, shell } from 'electron'
-import { join } from 'path'
+import { join, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { registerIpc } from './ipc/registerIpc'
 import {
   ASSET_PROTOCOL_SCHEME,
@@ -51,7 +52,7 @@ function buildCspHeader(devUrl?: string): string {
     `img-src 'self' data: blob: ${ASSET_PROTOCOL_SCHEME}:${devOrigin}`,
     `media-src 'self' data: blob: ${ASSET_PROTOCOL_SCHEME}:${devOrigin}`,
     `font-src 'self' data:${devOrigin}`,
-    `connect-src 'self'${devOrigin}${devWsOrigin}`,
+    `connect-src 'self' ${ASSET_PROTOCOL_SCHEME}:${devOrigin}${devWsOrigin}`,
     `object-src 'none'`,
     `base-uri 'self'`,
     `frame-ancestors 'none'`
@@ -78,7 +79,15 @@ function isAllowedNavigation(targetUrl: string, devUrl?: string): boolean {
   }
 
   if (parsed.protocol === 'file:') {
-    return true
+    try {
+      const targetPath = resolve(fileURLToPath(parsed))
+      const allowedIndexPath = resolve(join(__dirname, '../renderer/index.html'))
+      return process.platform === 'win32'
+        ? targetPath.toLowerCase() === allowedIndexPath.toLowerCase()
+        : targetPath === allowedIndexPath
+    } catch {
+      return false
+    }
   }
 
   if (devUrl) {

@@ -100,6 +100,18 @@ const api: MuseApi = {
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_CHECK),
     downloadAndInstall: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_DOWNLOAD_AND_INSTALL),
     onStatus: (listener) => subscribe(IPC_EVENTS.UPDATES_STATUS, listener)
+  },
+  mixedChat: {
+    list: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_LIST, input),
+    get: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_GET, input),
+    create: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_CREATE, input),
+    rename: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_RENAME, input),
+    delete: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_DELETE, input),
+    send: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_SEND, input),
+    answer: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_ANSWER, input),
+    retryGeneration: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_RETRY_GEN, input),
+    cancel: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_CANCEL, input),
+    onEvent: (listener) => subscribe(IPC_EVENTS.MIXED_CHAT_EVENT, listener)
   }
 }
 

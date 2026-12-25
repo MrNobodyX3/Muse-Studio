@@ -13,6 +13,10 @@ import type {
   AssetRef,
   ConnectionTestResult,
   ImageParams,
+  MixedChatEvent,
+  MixedChatMessage,
+  MixedChatSession,
+  MixedChatSummary,
   ModelInfo,
   ProjectSummary,
   ReasoningParams,
@@ -149,6 +153,13 @@ export interface AppStoreState {
   usageScopeFilter: 'project' | 'global'
   isLoadingUsage: boolean
 
+  // Mixed Spark Chat
+  mixedChats: MixedChatSummary[]
+  activeMixedChat: MixedChatSession | null
+  activeMixedChatId: string | null
+  mixedLoading: boolean
+  mixedStreamingMessageId: string | null
+
   // App Updates (GitHub Releases)
   updateStatus: UpdateStatus | null
 
@@ -229,6 +240,7 @@ export interface AppStoreState {
   refreshRuns: (projectId?: string) => Promise<void>
   executeRun: (overrides?: Partial<RunRequest>) => Promise<RunRecord | null>
   cancelActiveRun: (runId?: string) => Promise<void>
+  cancelRun: (runId: string) => Promise<void>
   startRealtime: (mode: 'realtime_asr' | 'realtime_voice') => Promise<boolean>
   sendRealtimeChunk: (input: {
     type: 'audio_chunk' | 'text' | 'commit' | 'config'
@@ -253,6 +265,30 @@ export interface AppStoreState {
   // Actions: App Updates
   checkForUpdates: () => Promise<UpdateStatus | null>
   installUpdate: () => Promise<void>
+
+  // Actions: Mixed Spark Chat
+  refreshMixedChats: (projectId?: string) => Promise<void>
+  createMixedChat: (title?: string) => Promise<MixedChatSession | null>
+  selectMixedChat: (chatId: string) => Promise<MixedChatSession | null>
+  renameMixedChat: (chatId: string, title: string) => Promise<void>
+  deleteMixedChat: (chatId: string) => Promise<void>
+  sendMixedMessage: (text: string, attachmentAssetIds?: string[]) => Promise<void>
+  answerMixedQuestions: (
+    messageId: string,
+    answers: Record<string, string | string[]>
+  ) => Promise<void>
+  retryMixedGeneration: (messageId: string, generationId: string) => Promise<void>
+  cancelMixedTurn: () => Promise<void>
+  handleMixedChatEvent: (event: MixedChatEvent) => void
+
+  // Actions: Video Extend helper
+  startVideoExtend: (assetId: string) => void
+}
+
+function isModelValidForStudio(model: ModelInfo | undefined, studio: StudioMode): boolean {
+  if (!model) return false
+  const mode = model.studioMode ?? 'reasoning'
+  return studio === 'mixed' ? mode === 'reasoning' : mode === studio
 }
 
 function sanitizeSelectedModels(
@@ -263,9 +299,9 @@ function sanitizeSelectedModels(
   for (const studio of Object.keys(DEFAULT_MODEL_BY_STUDIO) as StudioMode[]) {
     const candidateId = next[studio]
     const candidate = models.find((m) => m.id === candidateId) ?? getBuiltinModel(candidateId)
-    if (!candidate || (candidate.studioMode ?? 'reasoning') !== studio) {
+    if (!isModelValidForStudio(candidate, studio)) {
       const firstValid = models.find(
-        (m) => m.availableInApi !== false && (m.studioMode ?? 'reasoning') === studio
+        (m) => m.availableInApi !== false && isModelValidForStudio(m, studio)
       )
       next[studio] = firstValid?.id ?? DEFAULT_MODEL_BY_STUDIO[studio]
     }
@@ -347,7 +383,24 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-let unsubscribeUpdates: (() => void) | null = null
+function projectScopedReset() {
+  return {
+    attachedInputs: [] as AssetRef[],
+    selectedAssetId: null as string | null,
+    runs: [] as RunRecord[],
+    activeRunId: null as string | null,
+    activeStreamText: '',
+    activeStreamReasoning: '',
+    activeRefinedPrompt: null as string | null,
+    realtimeSessionId: null as string | null,
+    realtimeState: 'idle' as const,
+    realtimeTranscript: [] as RealtimeTranscriptLine[],
+    mixedChats: [] as MixedChatSummary[],
+    activeMixedChat: null as MixedChatSession | null,
+    activeMixedChatId: null as string | null,
+    mixedStreamingMessageId: null as string | null
+  }
+}
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
@@ -446,6 +499,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   usageScopeFilter: 'global',
   isLoadingUsage: false,
 
+  mixedChats: [],
+  activeMixedChat: null,
+  activeMixedChatId: null,
+  mixedLoading: false,
+  mixedStreamingMessageId: null,
+
   updateStatus: null,
 
   pushToast: (kind, message) => {
@@ -489,11 +548,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         window.muse.models.list(),
         window.muse.updates.getStatus()
       ])
-
-      unsubscribeUpdates?.()
-      unsubscribeUpdates = window.muse.updates.onStatus((status) => {
-        set({ updateStatus: status })
-      })
 
       let nextTheme: ThemeMode = 'dark'
       let sidebarCollapsed = false
@@ -593,18 +647,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         })
         void get().refreshWorkspace()
         if (nextId !== prevId) {
-          set({
-            attachedInputs: [],
-            selectedAssetId: null,
-            runs: [],
-            activeRunId: null,
-            activeStreamText: '',
-            activeStreamReasoning: ''
-          })
+          set(projectScopedReset())
           if (nextId) {
             void get().refreshAssets(nextId)
             void get().refreshRuns(nextId)
             void get().refreshUsage(nextId)
+            void get().refreshMixedChats(nextId)
           } else {
             set({
               assets: [],
@@ -613,6 +661,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             void get().refreshUsage(null)
           }
         }
+      })
+    )
+
+    unsubs.push(
+      window.muse.updates.onStatus((status) => {
+        set({ updateStatus: status })
+      })
+    )
+
+    unsubs.push(
+      window.muse.mixedChat.onEvent((event) => {
+        get().handleMixedChatEvent(event)
       })
     )
 
@@ -805,21 +865,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         usageScopeFilter: nextActive ? get().usageScopeFilter : 'global'
       })
       if (nextActive?.id !== prevActiveId) {
-        set({
-          attachedInputs: [],
-          selectedAssetId: null,
-          runs: [],
-          activeRunId: null,
-          activeStreamText: '',
-          activeStreamReasoning: ''
-        })
+        set(projectScopedReset())
       }
       if (nextActive) {
         await Promise.all([
           get().refreshProjects(),
           get().refreshAssets(nextActive.id),
           get().refreshRuns(nextActive.id),
-          get().refreshUsage(nextActive.id)
+          get().refreshUsage(nextActive.id),
+          get().refreshMixedChats(nextActive.id)
         ])
       } else {
         set({
@@ -859,19 +913,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({
         activeProject: project,
         projectSwitcherOpen: false,
-        attachedInputs: [],
-        selectedAssetId: null,
-        runs: [],
-        activeRunId: null,
-        activeStreamText: '',
-        activeStreamReasoning: ''
+        ...projectScopedReset()
       })
       await Promise.all([
         get().refreshWorkspace(),
         get().refreshProjects(),
         get().refreshAssets(project.id),
         get().refreshRuns(project.id),
-        get().refreshUsage(project.id)
+        get().refreshUsage(project.id),
+        get().refreshMixedChats(project.id)
       ])
       get().pushToast('success', `Created project "${project.name}"`)
       return true
@@ -905,14 +955,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         set({
           activeProject: res.data,
           projectSwitcherOpen: false,
-          attachedInputs: [],
-          selectedAssetId: null
+          ...projectScopedReset()
         })
         await Promise.all([
           get().refreshProjects(),
           get().refreshAssets(res.data.id),
           get().refreshRuns(res.data.id),
-          get().refreshUsage(res.data.id)
+          get().refreshUsage(res.data.id),
+          get().refreshMixedChats(res.data.id)
         ])
         get().pushToast('success', `Opened project "${res.data.name}"`)
         return res.data
@@ -935,19 +985,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         set({
           activeProject: res.data,
           projectSwitcherOpen: false,
-          attachedInputs: [],
-          selectedAssetId: null,
-          runs: [],
-          activeRunId: null,
-          activeStreamText: '',
-          activeStreamReasoning: ''
+          ...projectScopedReset()
         })
         await Promise.all([
           get().refreshWorkspace(),
           get().refreshProjects(),
           get().refreshAssets(res.data.id),
           get().refreshRuns(res.data.id),
-          get().refreshUsage(res.data.id)
+          get().refreshUsage(res.data.id),
+          get().refreshMixedChats(res.data.id)
         ])
         return res.data
       }
@@ -967,14 +1013,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         set({
           activeProject: res.data,
           projectSwitcherOpen: false,
-          attachedInputs: [],
-          selectedAssetId: null
+          ...projectScopedReset()
         })
         await Promise.all([
           get().refreshProjects(),
           get().refreshAssets(res.data.id),
           get().refreshRuns(res.data.id),
-          get().refreshUsage(res.data.id)
+          get().refreshUsage(res.data.id),
+          get().refreshMixedChats(res.data.id)
         ])
         get().pushToast('success', `Created project "${res.data.name}"`)
         return res.data
@@ -993,12 +1039,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({
         activeProject: null,
         assets: [],
-        runs: [],
-        attachedInputs: [],
-        selectedAssetId: null,
-        activeRunId: null,
-        activeStreamText: '',
-        activeStreamReasoning: '',
+        ...projectScopedReset(),
         usageScopeFilter: 'global',
         projectSwitcherOpen: false
       })
@@ -1015,10 +1056,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (!window.muse) return
     const res = await window.muse.projects.removeRecent(projectId)
     if (res.ok) {
-      set((s) => ({
+      const removedActive = get().activeProject?.id === projectId
+      set({
         recentProjects: res.data,
-        activeProject: s.activeProject?.id === projectId ? null : s.activeProject
-      }))
+        ...(removedActive
+          ? {
+              activeProject: null,
+              assets: [],
+              ...projectScopedReset()
+            }
+          : {})
+      })
     }
   },
 
@@ -1031,6 +1079,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         window.muse.assets.list({ projectId: pid }),
         window.muse.assets.listSubfolders({ projectId: pid })
       ])
+      if (get().activeProject?.id !== pid) return
       if (assetsRes.ok) {
         set({ assets: assetsRes.data })
       }
@@ -1209,7 +1258,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return {
         attachedInputs: nextInputs,
         activeStudio: nextStudio,
-        activeSubfolder: nextSubfolder
+        activeSubfolder: nextSubfolder,
+        ...(switchToStudio ? { subfolderManuallyOverridden: false } : {})
       }
     })
     get().pushToast('info', `Attached "${asset.filename}" as input`)
@@ -1264,13 +1314,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setSelectedModel: (studio, modelId) => {
     set((s) => {
       const candidate = s.models.find((m) => m.id === modelId) ?? getBuiltinModel(modelId)
-      const safeModelId =
-        candidate && (candidate.studioMode ?? 'reasoning') === studio
-          ? modelId
-          : DEFAULT_MODEL_BY_STUDIO[studio]
+      const safeModelId = isModelValidForStudio(candidate, studio)
+        ? modelId
+        : DEFAULT_MODEL_BY_STUDIO[studio]
       const model = s.models.find((m) => m.id === safeModelId) ?? getBuiltinModel(safeModelId)
       const targetMode = studio
-      const clamped = model
+      const clamped = model && targetMode !== 'mixed'
         ? clampRunRequestParamsForModel(
             {
               projectId: s.activeProject?.id ?? '',
@@ -1293,8 +1342,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           ...s.selectedModelByStudio,
           [studio]: safeModelId
         },
-        activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO[targetMode],
-        subfolderManuallyOverridden: false,
+        ...(studio === s.activeStudio && !s.subfolderManuallyOverridden
+          ? { activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO[targetMode] }
+          : {}),
         ...(clamped?.reasoning ? { reasoningParams: clamped.reasoning } : {}),
         ...(clamped?.image ? { imageParams: clamped.image } : {}),
         ...(clamped?.video ? { videoParams: clamped.video } : {}),
@@ -1323,6 +1373,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const pid = projectId ?? get().activeProject?.id
     if (!pid || !window.muse) return
     const res = await window.muse.runs.list({ projectId: pid })
+    if (get().activeProject?.id !== pid) return
     if (res.ok) {
       set({ runs: res.data })
     }
@@ -1419,7 +1470,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         : s.outputIterationCount
     }))
 
-    const res = await window.muse.runs.execute(request)
+    let res: Awaited<ReturnType<typeof window.muse.runs.execute>>
+    try {
+      res = await window.muse.runs.execute(request)
+    } catch (err) {
+      set({ isRunning: false })
+      const message = err instanceof Error ? err.message : 'Run execution failed.'
+      get().pushToast('error', message)
+      return null
+    }
     if (res.ok) {
       const record = res.data
       set((s) => {
@@ -1458,6 +1517,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const res = await window.muse.runs.cancel({ runId: targetId })
     if (res.ok) {
       set({ isRunning: false })
+      get().pushToast('info', 'Run cancelled.')
+    }
+  },
+
+  cancelRun: async (runId) => {
+    if (!runId || !window.muse) return
+    const res = await window.muse.runs.cancel({ runId })
+    if (res.ok) {
+      set((s) => ({
+        isRunning: s.activeRunId === runId ? false : s.isRunning,
+        runs: s.runs.map((r) => (r.id === runId ? { ...r, status: 'cancelled' } : r))
+      }))
       get().pushToast('info', 'Run cancelled.')
     }
   },
@@ -1530,14 +1601,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return
     }
     set({ realtimeState: 'stopping' })
-    await window.muse.runs.realtimeStop({ sessionId })
-    set({ realtimeState: 'idle', realtimeSessionId: null })
+    try {
+      const res = await window.muse.runs.realtimeStop({ sessionId })
+      if (!res.ok) {
+        get().pushToast('error', res.error.message)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to stop realtime session.'
+      get().pushToast('error', message)
+    } finally {
+      set({ realtimeState: 'idle', realtimeSessionId: null })
+    }
   },
 
   clearRealtimeTranscript: () => set({ realtimeTranscript: [] }),
 
   handleStreamEvent: (event) => {
+    const isActiveProject = !event.projectId || event.projectId === get().activeProject?.id
+
     set((s) => {
+      if (event.projectId && event.projectId !== s.activeProject?.id) {
+        return s
+      }
+
       let nextStreamText = s.activeStreamText
       let nextStreamReasoning = s.activeStreamReasoning
       let nextRefinedPrompt = s.activeRefinedPrompt
@@ -1550,11 +1636,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       let nextAssets = s.assets
 
       if (event.type === 'text_delta' && event.delta) {
-        nextActiveRunId = event.runId
-        nextStreamText += event.delta
+        if (!s.activeRunId || event.runId === s.activeRunId) {
+          nextActiveRunId = event.runId
+          nextStreamText += event.delta
+        }
       } else if (event.type === 'reasoning_delta' && event.reasoningDelta) {
-        nextActiveRunId = event.runId
-        nextStreamReasoning += event.reasoningDelta
+        if (!s.activeRunId || event.runId === s.activeRunId) {
+          nextActiveRunId = event.runId
+          nextStreamReasoning += event.reasoningDelta
+        }
       } else if (event.type === 'prompt_refined') {
         nextActiveRunId = event.runId
         if (event.refinedPrompt !== undefined) {
@@ -1659,7 +1749,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
     } else if (event.type === 'retry' && event.message) {
       get().pushToast('warning', event.message)
-    } else if (event.type === 'completed') {
+    } else if (event.type === 'completed' && isActiveProject) {
       void get().refreshAssets(event.projectId)
       void get().refreshUsage(event.projectId)
     }
@@ -1749,5 +1839,335 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const message = err instanceof Error ? err.message : 'Failed to install update.'
       get().pushToast('error', message)
     }
+  },
+
+  refreshMixedChats: async (projectId) => {
+    const pid = projectId ?? get().activeProject?.id
+    if (!pid || !window.muse) return
+    set({ mixedLoading: true })
+    try {
+      const res = await window.muse.mixedChat.list({ projectId: pid })
+      if (get().activeProject?.id !== pid) return
+      if (res.ok) {
+        set({ mixedChats: res.data })
+      }
+    } finally {
+      if (get().activeProject?.id === pid) {
+        set({ mixedLoading: false })
+      }
+    }
+  },
+
+  createMixedChat: async (title) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) {
+      get().pushToast('warning', 'Open a project folder first.')
+      return null
+    }
+    set({ mixedLoading: true })
+    try {
+      const res = await window.muse.mixedChat.create({
+        projectId: pid,
+        title,
+        sparkModelId: get().selectedModelByStudio.mixed || DEFAULT_MODEL_BY_STUDIO.mixed
+      })
+      if (!res.ok) {
+        get().pushToast('error', res.error.message)
+        return null
+      }
+      const session = res.data
+      set({
+        activeMixedChat: session,
+        activeMixedChatId: session.id,
+        mixedStreamingMessageId: null
+      })
+      void get().refreshMixedChats(pid)
+      return session
+    } finally {
+      set({ mixedLoading: false })
+    }
+  },
+
+  selectMixedChat: async (chatId) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return null
+    set({ mixedLoading: true })
+    try {
+      const res = await window.muse.mixedChat.get({ projectId: pid, chatId })
+      if (get().activeProject?.id !== pid) return null
+      if (!res.ok) {
+        get().pushToast('error', res.error.message)
+        return null
+      }
+      set({
+        activeMixedChat: res.data,
+        activeMixedChatId: res.data.id,
+        mixedStreamingMessageId: null
+      })
+      return res.data
+    } finally {
+      set({ mixedLoading: false })
+    }
+  },
+
+  renameMixedChat: async (chatId, title) => {
+    const pid = get().activeProject?.id
+    const trimmed = title.trim()
+    if (!pid || !trimmed || !window.muse) return
+    const res = await window.muse.mixedChat.rename({ projectId: pid, chatId, title: trimmed })
+    if (!res.ok) {
+      get().pushToast('error', res.error.message)
+      return
+    }
+    set((s) => ({
+      mixedChats: s.mixedChats.map((c) => (c.id === chatId ? res.data : c)),
+      activeMixedChat:
+        s.activeMixedChat?.id === chatId
+          ? { ...s.activeMixedChat, title: res.data.title, updatedAt: res.data.updatedAt }
+          : s.activeMixedChat
+    }))
+  },
+
+  deleteMixedChat: async (chatId) => {
+    const pid = get().activeProject?.id
+    if (!pid || !window.muse) return
+    const res = await window.muse.mixedChat.delete({ projectId: pid, chatId })
+    if (!res.ok) {
+      get().pushToast('error', res.error.message)
+      return
+    }
+    set((s) => {
+      const deletingActive = s.activeMixedChatId === chatId
+      return {
+        mixedChats: s.mixedChats.filter((c) => c.id !== chatId),
+        ...(deletingActive
+          ? { activeMixedChat: null, activeMixedChatId: null, mixedStreamingMessageId: null }
+          : {})
+      }
+    })
+  },
+
+  sendMixedMessage: async (text, attachmentAssetIds) => {
+    const state = get()
+    const pid = state.activeProject?.id
+    if (!pid || !window.muse) {
+      state.pushToast('warning', 'Open a project folder first.')
+      return
+    }
+    if (!state.keyStatus.configured) {
+      state.pushToast('warning', 'Please configure your Meta Model API key first.')
+      set({ apiKeyModalOpen: true })
+      return
+    }
+    let chatId = state.activeMixedChatId
+    if (!chatId) {
+      const created = await state.createMixedChat()
+      if (!created) return
+      chatId = created.id
+    }
+    try {
+      const res = await window.muse.mixedChat.send({
+        projectId: pid,
+        chatId,
+        text,
+        attachmentAssetIds: attachmentAssetIds ?? state.attachedInputs.map((a) => a.id),
+        sparkModelId: state.selectedModelByStudio.mixed || DEFAULT_MODEL_BY_STUDIO.mixed,
+        reasoningEffort: state.reasoningParams.reasoningEffort
+      })
+      if (res.ok) {
+        set({ activeMixedChat: res.data, activeMixedChatId: res.data.id })
+        void get().refreshMixedChats(pid)
+      } else {
+        get().pushToast('error', res.error.message)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to send message.'
+      get().pushToast('error', message)
+    }
+  },
+
+  answerMixedQuestions: async (messageId, answers) => {
+    const state = get()
+    const pid = state.activeProject?.id
+    const chatId = state.activeMixedChatId
+    if (!pid || !chatId || !window.muse) return
+    try {
+      const res = await window.muse.mixedChat.answer({
+        projectId: pid,
+        chatId,
+        messageId,
+        answers,
+        sparkModelId: state.selectedModelByStudio.mixed || DEFAULT_MODEL_BY_STUDIO.mixed,
+        reasoningEffort: state.reasoningParams.reasoningEffort
+      })
+      if (res.ok) {
+        set({ activeMixedChat: res.data })
+      } else {
+        get().pushToast('error', res.error.message)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to submit answers.'
+      get().pushToast('error', message)
+    }
+  },
+
+  retryMixedGeneration: async (messageId, generationId) => {
+    const state = get()
+    const pid = state.activeProject?.id
+    const chatId = state.activeMixedChatId
+    if (!pid || !chatId || !window.muse) return
+    try {
+      const res = await window.muse.mixedChat.retryGeneration({
+        projectId: pid,
+        chatId,
+        messageId,
+        generationId
+      })
+      if (res.ok) {
+        set({ activeMixedChat: res.data })
+      } else {
+        get().pushToast('error', res.error.message)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to retry generation.'
+      get().pushToast('error', message)
+    }
+  },
+
+  cancelMixedTurn: async () => {
+    const pid = get().activeProject?.id
+    const chatId = get().activeMixedChatId
+    if (!pid || !chatId || !window.muse) return
+    try {
+      await window.muse.mixedChat.cancel({ projectId: pid, chatId })
+    } finally {
+      set({ mixedStreamingMessageId: null })
+    }
+  },
+
+  handleMixedChatEvent: (event) => {
+    set((s) => {
+      if (event.projectId !== s.activeProject?.id) return s
+
+      let nextChats = s.mixedChats
+      if (event.summary) {
+        const exists = s.mixedChats.some((c) => c.id === event.summary!.id)
+        nextChats = exists
+          ? s.mixedChats.map((c) => (c.id === event.summary!.id ? event.summary! : c))
+          : [event.summary, ...s.mixedChats]
+      }
+
+      if (!s.activeMixedChat || event.chatId !== s.activeMixedChat.id) {
+        return { mixedChats: nextChats }
+      }
+
+      let messages = s.activeMixedChat.messages
+      let streamingId = s.mixedStreamingMessageId
+
+      const ensureMessage = (msgId: string): MixedChatMessage[] => {
+        if (messages.some((m) => m.id === msgId)) return messages
+        return [
+          ...messages,
+          {
+            id: msgId,
+            chatId: event.chatId,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            text: '',
+            reasoningText: '',
+            status: 'streaming'
+          }
+        ]
+      }
+
+      if (event.type === 'assistant_delta' && event.messageId && event.delta) {
+        messages = ensureMessage(event.messageId).map((m) =>
+          m.id === event.messageId ? { ...m, text: (m.text ?? '') + event.delta } : m
+        )
+        streamingId = event.messageId
+      } else if (event.type === 'reasoning_delta' && event.messageId && event.delta) {
+        messages = ensureMessage(event.messageId).map((m) =>
+          m.id === event.messageId
+            ? { ...m, reasoningText: (m.reasoningText ?? '') + event.delta }
+            : m
+        )
+        streamingId = event.messageId
+      } else if (event.type === 'questions_ready' && event.messageId && event.questions) {
+        messages = ensureMessage(event.messageId).map((m) =>
+          m.id === event.messageId ? { ...m, questions: event.questions } : m
+        )
+      } else if (event.type === 'generation_added' && event.messageId && event.generation) {
+        messages = ensureMessage(event.messageId).map((m) => {
+          if (m.id !== event.messageId) return m
+          const existing = m.generations ?? []
+          const next = existing.some((g) => g.id === event.generation!.id)
+            ? existing.map((g) => (g.id === event.generation!.id ? event.generation! : g))
+            : [...existing, event.generation!]
+          return { ...m, generations: next }
+        })
+      } else if (event.type === 'generation_update' && event.messageId && event.generation) {
+        messages = messages.map((m) => {
+          if (m.id !== event.messageId) return m
+          const existing = m.generations ?? []
+          return {
+            ...m,
+            generations: existing.map((g) =>
+              g.id === event.generation!.id ? event.generation! : g
+            )
+          }
+        })
+      } else if (event.type === 'turn_completed') {
+        if (event.message) {
+          const exists = messages.some((m) => m.id === event.message!.id)
+          messages = exists
+            ? messages.map((m) => (m.id === event.message!.id ? event.message! : m))
+            : [...messages, event.message]
+        }
+        streamingId = null
+      } else if (event.type === 'turn_error') {
+        if (event.messageId) {
+          messages = messages.map((m) =>
+            m.id === event.messageId ? { ...m, status: 'failed', error: event.error } : m
+          )
+        }
+        streamingId = null
+      }
+
+      return {
+        mixedChats: nextChats,
+        activeMixedChat: { ...s.activeMixedChat, messages },
+        mixedStreamingMessageId: streamingId
+      }
+    })
+
+    if (event.type === 'turn_error' && event.error) {
+      get().pushToast('error', event.error.message)
+    } else if (event.type === 'generation_update' && event.generation?.status === 'completed') {
+      void get().refreshAssets(event.projectId)
+      void get().refreshUsage(event.projectId)
+    }
+  },
+
+  startVideoExtend: (assetId) => {
+    const asset = get().assets.find((a) => a.id === assetId)
+    if (!asset) {
+      get().pushToast('warning', 'Source video asset not found.')
+      return
+    }
+    set((s) => {
+      const exists = s.attachedInputs.some((a) => a.id === asset.id)
+      return {
+        attachedInputs: exists ? s.attachedInputs : [...s.attachedInputs, asset],
+        activeStudio: 'video',
+        activeSubfolder: DEFAULT_SUBFOLDER_BY_STUDIO.video,
+        subfolderManuallyOverridden: false,
+        videoParams: {
+          ...s.videoParams,
+          mode: 'extend',
+          extendFromAssetId: asset.id
+        }
+      }
+    })
+    get().pushToast('info', `Extending "${asset.filename}" — enter a continuation prompt.`)
   }
 }))

@@ -21,6 +21,7 @@ import {
   validateSubfolderName
 } from './pathGuard'
 import { DEFAULT_SUBFOLDERS, type ProjectManager } from './projectManager'
+import { probeMediaDurationSec } from './mediaDuration'
 
 const AssetsArraySchema = z.array(AssetRefSchema)
 
@@ -265,6 +266,10 @@ export class AssetManager {
 
       const mimeType = inferMimeType(resolvedSrc)
       const modality = inferModalityFromMime(mimeType, ext)
+      const probedDurationSec =
+        modality === 'video' || modality === 'audio'
+          ? await probeMediaDurationSec(destPath)
+          : undefined
       const id = randomUUID()
       const asset: AssetRef = {
         id,
@@ -278,7 +283,8 @@ export class AssetManager {
         sizeBytes: bytes.byteLength,
         sha256: hash,
         createdAt: new Date().toISOString(),
-        url: buildAssetUrl(projectId, id)
+        url: buildAssetUrl(projectId, id),
+        ...(probedDurationSec !== undefined ? { metadata: { durationSec: probedDurationSec } } : {})
       }
 
       await updateJsonAtomic<AssetRef[]>(
@@ -376,6 +382,13 @@ export class AssetManager {
 
     const mimeType = input.mimeType ?? inferMimeType(filename)
     const modality = input.modality ?? inferModalityFromMime(mimeType, ext)
+    let metadata = input.metadata
+    if ((modality === 'video' || modality === 'audio') && metadata?.durationSec === undefined) {
+      const probedDurationSec = await probeMediaDurationSec(destPath)
+      if (probedDurationSec !== undefined) {
+        metadata = { ...metadata, durationSec: probedDurationSec }
+      }
+    }
     const id = randomUUID()
     const asset: AssetRef = {
       id,
@@ -391,7 +404,7 @@ export class AssetManager {
       createdAt: new Date().toISOString(),
       sourceRunId: input.sourceRunId,
       url: buildAssetUrl(input.projectId, id),
-      metadata: input.metadata
+      metadata
     }
 
     const updated = await updateJsonAtomic<AssetRef[]>(
@@ -602,7 +615,9 @@ export class AssetManager {
     const newRelativePath = path.posix.join(path.posix.dirname(asset.relativePath), filename)
     const newAbsolute = resolveSafeProjectPath(projectRoot, newRelativePath)
     if (filename === asset.filename) return asset
-    if (existsSync(newAbsolute)) {
+    const isCaseOnlyRename =
+      process.platform === 'win32' && newAbsolute.toLowerCase() === absolutePath.toLowerCase()
+    if (!isCaseOnlyRename && existsSync(newAbsolute)) {
       throw new AssetManagerError('CONFLICT', `A file named "${filename}" already exists.`)
     }
 

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, ExternalLink, Film, Loader2, Pencil, Plus, Save, Video } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, ExternalLink, FastForward, Film, Loader2, Pencil, Plus, Save, Video, X } from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 
@@ -10,6 +10,9 @@ export function VideoStudio() {
   const feedLayout = useAppStore((s) => s.feedLayout)
 
   const attachInput = useAppStore((s) => s.attachInput)
+  const updateVideoParams = useAppStore((s) => s.updateVideoParams)
+  const cancelRun = useAppStore((s) => s.cancelRun)
+  const pushToast = useAppStore((s) => s.pushToast)
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
   const revealAsset = useAppStore((s) => s.revealAsset)
   const renameAsset = useAppStore((s) => s.renameAsset)
@@ -17,6 +20,7 @@ export function VideoStudio() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const renameHandledRef = useRef(false)
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => {
@@ -50,6 +54,25 @@ export function VideoStudio() {
     for (const a of assets) map.set(a.id, a)
     return map
   }, [assets])
+
+  const runByAssetId = useMemo(() => {
+    const map = new Map<string, (typeof videoRuns)[number]>()
+    for (const r of videoRuns) {
+      for (const outId of r.outputAssetIds) {
+        if (!map.has(outId)) map.set(outId, r)
+      }
+    }
+    return map
+  }, [videoRuns])
+
+  const handleExtendVideo = (asset: AssetRef) => {
+    attachInput(asset)
+    updateVideoParams({ mode: 'extend', extendFromAssetId: asset.id })
+    pushToast(
+      'info',
+      `Extending from ${asset.filename} (continuation source, not a reference). Describe what happens next.`
+    )
+  }
 
   const activeJobs = videoRuns.filter(
     (r) => r.status === 'queued' || r.status === 'running' || r.status === 'polling' || r.status === 'retrying'
@@ -101,14 +124,30 @@ export function VideoStudio() {
                         {job.modelId}
                       </span>
                     </div>
-                    {job.progress !== undefined && (
-                      <span
-                        className="text-xs font-mono tabular-nums"
-                        style={{ color: 'var(--accent-sky)' }}
+                    <div className="flex items-center gap-2">
+                      {job.progress !== undefined && (
+                        <span
+                          className="text-xs font-mono tabular-nums"
+                          style={{ color: 'var(--accent-sky)' }}
+                        >
+                          {Math.round(job.progress)}%
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void cancelRun(job.id)}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border cursor-pointer hover:opacity-80"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)'
+                        }}
+                        title="Cancel video job"
                       >
-                        {Math.round(job.progress)}%
-                      </span>
-                    )}
+                        <X className="w-3 h-3" />
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                   <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                     {job.prompt}
@@ -158,9 +197,9 @@ export function VideoStudio() {
               }
             >
               {videoAssets.map((asset) => {
-                const run = videoRuns.find(
-                  (r) => r.id === asset.sourceRunId || r.outputAssetIds.includes(asset.id)
-                )
+                const run =
+                  runByAssetId.get(asset.id) ??
+                  (asset.sourceRunId ? videoRuns.find((r) => r.id === asset.sourceRunId) : undefined)
                 const inputAssets = (run?.inputAssetIds ?? [])
                   .map((id) => assetMap.get(id))
                   .filter((a): a is AssetRef => Boolean(a))
@@ -206,6 +245,8 @@ export function VideoStudio() {
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
                                   e.preventDefault()
+                                  if (renameHandledRef.current) return
+                                  renameHandledRef.current = true
                                   const next = renameDraft.trim()
                                   setRenamingId(null)
                                   if (next && next !== asset.filename) {
@@ -213,10 +254,13 @@ export function VideoStudio() {
                                   }
                                 } else if (e.key === 'Escape') {
                                   e.preventDefault()
+                                  renameHandledRef.current = true
                                   setRenamingId(null)
                                 }
                               }}
                               onBlur={() => {
+                                if (renameHandledRef.current) return
+                                renameHandledRef.current = true
                                 const next = renameDraft.trim()
                                 setRenamingId(null)
                                 if (next && next !== asset.filename) {
@@ -265,8 +309,23 @@ export function VideoStudio() {
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
+                            title="Extend this video"
+                            onClick={() => handleExtendVideo(asset)}
+                            className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer hover:opacity-90 mr-1"
+                            style={{
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--accent-sky)'
+                            }}
+                          >
+                            <FastForward className="w-3 h-3" />
+                            Extend
+                          </button>
+                          <button
+                            type="button"
                             title="Rename file"
                             onClick={() => {
+                              renameHandledRef.current = false
                               setRenamingId(asset.id)
                               setRenameDraft(asset.filename)
                             }}

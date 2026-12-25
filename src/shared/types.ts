@@ -7,7 +7,7 @@
 // Core Enums & Unions
 // ---------------------------------------------------------------------------
 
-export type StudioMode = 'reasoning' | 'image' | 'video' | 'voice' | 'segment'
+export type StudioMode = 'reasoning' | 'mixed' | 'image' | 'video' | 'voice' | 'segment'
 
 export type ModelCapability =
   | 'reasoning'
@@ -254,6 +254,7 @@ export interface VideoParameterCapabilities {
   aspectRatios: string[]
   resolutions: string[]
   supportsInputAssets: boolean
+  supportsExtend?: boolean
 }
 
 export interface VoiceParameterCapabilities {
@@ -420,6 +421,8 @@ export interface ImageParams {
 }
 
 export interface VideoParams {
+  mode?: 'generate' | 'extend'
+  extendFromAssetId?: string
   durationSeconds?: number
   aspectRatio?: string
   resolution?: string
@@ -663,4 +666,118 @@ export interface UpdateStatus {
   error: string | null
   updateMode: UpdateMode
   checkedAt: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Unified Mixed Spark Chat
+// ---------------------------------------------------------------------------
+
+export type MixedQuestionKind = 'single_select' | 'multi_select' | 'free_text'
+
+export interface MixedQuestionOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface MixedInteractiveQuestion {
+  id: string
+  prompt: string
+  kind: MixedQuestionKind
+  options?: MixedQuestionOption[]
+  allowCustomReply?: boolean
+  required?: boolean
+  placeholder?: string
+}
+
+export type MixedGenerationAction =
+  | 'image_generate'
+  | 'image_edit'
+  | 'video_generate'
+  | 'video_extend'
+  | 'voice_transcribe'
+  | 'segment'
+
+export interface MixedGenerationCard {
+  id: string
+  runId?: string
+  studioMode: 'image' | 'video' | 'voice' | 'segment'
+  action: MixedGenerationAction
+  modelId: string
+  prompt: string
+  inputAssetIds: string[]
+  params?: Record<string, unknown>
+  status: RunStatus
+  progress?: number
+  outputAssetIds: string[]
+  costUsd?: number
+  error?: IpcErrorPayload
+  dependsOn?: string[]
+  startedAt?: string
+  completedAt?: string
+}
+
+export interface MixedChatMessage {
+  id: string
+  chatId: string
+  role: 'user' | 'assistant' | 'system'
+  createdAt: string
+  text?: string
+  reasoningText?: string
+  modelId?: string
+  attachmentAssetIds?: string[]
+  questions?: MixedInteractiveQuestion[]
+  questionAnswers?: Record<string, string | string[]>
+  questionsAnswered?: boolean
+  generations?: MixedGenerationCard[]
+  status?: 'streaming' | 'completed' | 'failed' | 'cancelled'
+  usage?: UsageMetrics
+  costUsd?: number
+  error?: IpcErrorPayload
+}
+
+export interface MixedChatSummary {
+  id: string
+  projectId: string
+  title: string
+  sparkModelId: string
+  createdAt: string
+  updatedAt: string
+  messageCount: number
+  lastMessagePreview: string
+}
+
+export interface MixedChatSession {
+  id: string
+  projectId: string
+  title: string
+  sparkModelId: string
+  systemPrompt?: string
+  createdAt: string
+  updatedAt: string
+  messages: MixedChatMessage[]
+}
+
+export type MixedChatEventType =
+  | 'assistant_delta'
+  | 'reasoning_delta'
+  | 'questions_ready'
+  | 'generation_added'
+  | 'generation_update'
+  | 'turn_completed'
+  | 'turn_error'
+  | 'chat_updated'
+
+export interface MixedChatEvent {
+  type: MixedChatEventType
+  projectId: string
+  chatId: string
+  messageId?: string
+  generationId?: string
+  delta?: string
+  questions?: MixedInteractiveQuestion[]
+  generation?: MixedGenerationCard
+  message?: MixedChatMessage
+  summary?: MixedChatSummary
+  error?: IpcErrorPayload
 }
