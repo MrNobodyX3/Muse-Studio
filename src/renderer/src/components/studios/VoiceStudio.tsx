@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { AssetRef, VoiceMode } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
 
 const VOICE_TABS: Array<{ id: VoiceMode; label: string; desc: string }> = [
   {
@@ -65,9 +66,22 @@ export function VoiceStudio() {
       runs
         .filter((r) => r.studioMode === 'voice')
         .slice()
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [runs]
   )
+
+  const lastTranscriptLine = realtimeTranscript[realtimeTranscript.length - 1]
+
+  const { containerRef, contentRef } = useAutoScrollToBottom({
+    resetDeps: [activeProject?.id, mode, voiceRuns.length],
+    stickDeps: [feedLayout]
+  })
+
+  const { containerRef: transcriptContainerRef, contentRef: transcriptContentRef } =
+    useAutoScrollToBottom({
+      resetDeps: [activeProject?.id, mode, realtimeTranscript.length],
+      stickDeps: [lastTranscriptLine?.text, lastTranscriptLine?.isFinal]
+    })
 
   const assetMap = useMemo(() => {
     const map = new Map<string, AssetRef>()
@@ -95,7 +109,7 @@ export function VoiceStudio() {
   const isBudgetBlocked = Boolean(monthly.limitExceeded)
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
+    <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <AudioLines className="w-10 h-10" style={{ color: 'var(--status-warning)' }} />
@@ -108,7 +122,7 @@ export function VoiceStudio() {
           </p>
         </div>
       ) : (
-        <div className="max-w-4xl mx-auto space-y-5">
+        <div ref={contentRef} className="max-w-4xl mx-auto space-y-5">
           {/* Mode Tabs */}
           <div
             className="grid grid-cols-3 gap-1.5 p-1 rounded-xl border"
@@ -440,12 +454,14 @@ export function VoiceStudio() {
 
               {/* Live Transcript Stream */}
               <div
-                className="rounded-xl border p-4 min-h-[260px] max-h-[420px] overflow-y-auto space-y-2"
+                ref={transcriptContainerRef}
+                className="rounded-xl border p-4 min-h-[260px] max-h-[420px] overflow-y-auto"
                 style={{
                   backgroundColor: 'var(--bg-input)',
                   borderColor: 'var(--border-subtle)'
                 }}
               >
+                <div ref={transcriptContentRef} className="space-y-2">
                 {realtimeTranscript.length === 0 ? (
                   <p className="text-xs text-center py-12" style={{ color: 'var(--text-muted)' }}>
                     Live transcript lines will stream here once the session connects.
@@ -472,6 +488,7 @@ export function VoiceStudio() {
                     </div>
                   ))
                 )}
+                </div>
               </div>
             </div>
           )}

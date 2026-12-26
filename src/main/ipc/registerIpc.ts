@@ -1,3 +1,5 @@
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { ZodError, type z } from 'zod'
 import { buildInternalPromptViewModels } from '@shared/internalPrompts'
@@ -93,7 +95,20 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   }
 
   if (parsed.protocol === 'file:') {
-    return
+    try {
+      const targetPath = resolve(fileURLToPath(parsed))
+      const allowedIndexPath = resolve(join(__dirname, '../renderer/index.html'))
+      const allowed =
+        process.platform === 'win32'
+          ? targetPath.toLowerCase() === allowedIndexPath.toLowerCase()
+          : targetPath === allowedIndexPath
+      if (allowed) {
+        return
+      }
+    } catch {
+      // fall through to throw UNAUTHORIZED
+    }
+    throw new IpcSecurityError('UNAUTHORIZED', 'Untrusted IPC sender file path.')
   }
 
   const allowedDevOrigin = getAllowedDevOrigin()

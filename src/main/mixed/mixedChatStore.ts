@@ -8,6 +8,7 @@ import type { MixedChatSession, MixedChatSummary } from '@shared/types'
 import { readJsonFile, writeJsonAtomic } from '../storage/atomicJson'
 import type { ProjectManager } from '../workspace/projectManager'
 import { ProjectManagerError } from '../workspace/projectManager'
+import { resolveSafeProjectPath } from '../workspace/pathGuard'
 import { z } from 'zod'
 
 const MixedChatIndexSchema = z.array(MixedChatSummarySchema)
@@ -47,7 +48,7 @@ export class MixedChatStore {
   }
 
   private getSessionPath(projectId: string, chatId: string): string {
-    return path.join(this.getChatsDir(projectId), `${chatId}.json`)
+    return resolveSafeProjectPath(this.getChatsDir(projectId), `${chatId}.json`)
   }
 
   private async ensureDir(projectId: string): Promise<string> {

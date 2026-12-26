@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { AssetRef, SegmentBoxPrompt, SegmentPointPrompt } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
 
 type DrawTool = 'pos_point' | 'neg_point' | 'box'
 
@@ -69,9 +70,14 @@ export function SegmentStudio() {
       runs
         .filter((r) => r.studioMode === 'segment')
         .slice()
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [runs]
   )
+
+  const { containerRef, contentRef } = useAutoScrollToBottom({
+    resetDeps: [activeProject?.id, segmentRuns.length],
+    stickDeps: [feedLayout]
+  })
 
   const assetMap = useMemo(() => {
     const map = new Map<string, AssetRef>()
@@ -134,7 +140,7 @@ export function SegmentStudio() {
   const boxes = segmentParams.boxes ?? []
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
+    <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <Scan className="w-10 h-10" style={{ color: 'var(--status-streaming)' }} />
@@ -147,7 +153,10 @@ export function SegmentStudio() {
           </p>
         </div>
       ) : (
-        <div className={feedLayout === 'list' ? 'max-w-4xl mx-auto space-y-5' : 'space-y-5'}>
+        <div
+          ref={contentRef}
+          className={feedLayout === 'list' ? 'max-w-4xl mx-auto space-y-5' : 'space-y-5'}
+        >
           {/* Canvas Toolbar */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-1.5">
@@ -229,7 +238,10 @@ export function SegmentStudio() {
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}
-              onMouseLeave={handleMouseUp}
+              onMouseLeave={() => {
+                setDragStart(null)
+                setDragCurrent(null)
+              }}
             >
               <img
                 ref={imgRef}

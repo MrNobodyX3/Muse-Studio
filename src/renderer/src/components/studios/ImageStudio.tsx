@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
 
 export function ImageStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
@@ -66,7 +67,7 @@ export function ImageStudio() {
       assets
         .filter((a) => a.kind === 'output' && a.modality === 'image')
         .slice()
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [assets]
   )
 
@@ -78,8 +79,13 @@ export function ImageStudio() {
 
   const generating = isRunning && activeStudio === 'image'
 
+  const { containerRef, contentRef } = useAutoScrollToBottom({
+    resetDeps: [activeProject?.id, imageOutputs.length, generating],
+    stickDeps: [feedLayout]
+  })
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
+    <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <ImageIcon className="w-10 h-10" style={{ color: 'var(--accent-sky)' }} />
@@ -92,28 +98,8 @@ export function ImageStudio() {
           </p>
         </div>
       ) : (
-        <>
-          {generating && (
-            <div
-              className="rounded-xl border p-4 flex items-center gap-3"
-              style={{
-                backgroundColor: 'var(--status-streaming-soft)',
-                borderColor: 'var(--accent-border)'
-              }}
-            >
-              <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--status-streaming)' }} />
-              <div className="text-xs">
-                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  Generating image(s)...
-                </span>{' '}
-                <span style={{ color: 'var(--text-secondary)' }}>
-                  Saving output to your selected project subfolder.
-                </span>
-              </div>
-            </div>
-          )}
-
-          {imageOutputs.length === 0 ? (
+        <div ref={contentRef} className="space-y-5">
+          {imageOutputs.length === 0 && !generating ? (
             <div className="h-[60vh] flex flex-col items-center justify-center text-center gap-2">
               <ImageIcon className="w-10 h-10" style={{ color: 'var(--text-muted)' }} />
               <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -128,15 +114,17 @@ export function ImageStudio() {
               </p>
             </div>
           ) : (
-            <div
-              className={
-                feedLayout === 'list'
-                  ? 'flex flex-col gap-4 max-w-3xl mx-auto'
-                  : feedLayout === 'mosaic'
-                    ? 'columns-1 sm:columns-2 lg:columns-3 gap-4'
-                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
-              }
-            >
+            <>
+              {imageOutputs.length > 0 && (
+                <div
+                  className={
+                    feedLayout === 'list'
+                      ? 'flex flex-col gap-4 max-w-3xl mx-auto'
+                      : feedLayout === 'mosaic'
+                        ? 'columns-1 sm:columns-2 lg:columns-3 gap-4'
+                        : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+                  }
+                >
               {imageOutputs.map((asset) => {
                 const run = asset.sourceRunId ? runMap.get(asset.sourceRunId) : undefined
                 const promptText = asset.metadata?.prompt ?? run?.prompt ?? ''
@@ -348,9 +336,30 @@ export function ImageStudio() {
                   </div>
                 )
               })}
-            </div>
+                </div>
+              )}
+              {generating && (
+                <div
+                  className="rounded-xl border p-4 flex items-center gap-3"
+                  style={{
+                    backgroundColor: 'var(--status-streaming-soft)',
+                    borderColor: 'var(--accent-border)'
+                  }}
+                >
+                  <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--status-streaming)' }} />
+                  <div className="text-xs">
+                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Generating image(s)...
+                    </span>{' '}
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      Saving output to your selected project subfolder.
+                    </span>
+                  </div>
+                </div>
+              )}
+            </>
           )}
-        </>
+        </div>
       )}
 
       {/* Lightbox Modal */}

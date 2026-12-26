@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { AssetRef, RunRecord } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
 
 function formatCost(usd?: number): string {
   if (!usd) return '$0.0000'
@@ -114,6 +115,11 @@ export function ReasoningStudio() {
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [runs]
   )
+
+  const { containerRef, contentRef } = useAutoScrollToBottom({
+    resetDeps: [activeProject?.id, reasoningRuns.length, activeRunId],
+    stickDeps: [activeStreamText, activeStreamReasoning, isRunning, feedLayout]
+  })
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -324,7 +330,7 @@ export function ReasoningStudio() {
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+    <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <Sparkles className="w-10 h-10" style={{ color: 'var(--accent-sky)' }} />
@@ -352,6 +358,7 @@ export function ReasoningStudio() {
         </div>
       ) : (
         <div
+          ref={contentRef}
           className={
             feedLayout === 'list'
               ? 'max-w-4xl mx-auto flex flex-col gap-6'

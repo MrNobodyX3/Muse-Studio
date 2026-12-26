@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, ExternalLink, FastForward, Film, Loader2, Pencil, Plus, Save, Video, X } from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
 
 export function VideoStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
@@ -36,7 +37,7 @@ export function VideoStudio() {
       runs
         .filter((r) => r.studioMode === 'video')
         .slice()
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [runs]
   )
 
@@ -45,7 +46,7 @@ export function VideoStudio() {
       assets
         .filter((a) => a.kind === 'output' && a.modality === 'video')
         .slice()
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [assets]
   )
 
@@ -78,8 +79,13 @@ export function VideoStudio() {
     (r) => r.status === 'queued' || r.status === 'running' || r.status === 'polling' || r.status === 'retrying'
   )
 
+  const { containerRef, contentRef } = useAutoScrollToBottom({
+    resetDeps: [activeProject?.id, videoAssets.length, activeJobs.length],
+    stickDeps: [feedLayout]
+  })
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-5">
+    <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
       {!activeProject ? (
         <div className="h-full flex flex-col items-center justify-center text-center gap-2">
           <Video className="w-10 h-10" style={{ color: 'var(--status-streaming)' }} />
@@ -92,88 +98,10 @@ export function VideoStudio() {
           </p>
         </div>
       ) : (
-        <div className={feedLayout === 'list' ? 'max-w-4xl mx-auto space-y-5' : 'space-y-5'}>
-          {/* Active Async Jobs */}
-          {activeJobs.length > 0 && (
-            <div className="space-y-2">
-              <h3
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Active Video Jobs ({activeJobs.length})
-              </h3>
-              {activeJobs.map((job) => (
-                <div
-                  key={job.id}
-                  className="rounded-xl border p-4 space-y-2.5"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--accent-border)'
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        style={{ color: 'var(--status-streaming)' }}
-                      />
-                      <span className="text-xs font-semibold capitalize" style={{ color: 'var(--text-primary)' }}>
-                        {job.status}
-                      </span>
-                      <span className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                        {job.modelId}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {job.progress !== undefined && (
-                        <span
-                          className="text-xs font-mono tabular-nums"
-                          style={{ color: 'var(--accent-sky)' }}
-                        >
-                          {Math.round(job.progress)}%
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void cancelRun(job.id)}
-                        className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border cursor-pointer hover:opacity-80"
-                        style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-secondary)'
-                        }}
-                        title="Cancel video job"
-                      >
-                        <X className="w-3 h-3" />
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    {job.prompt}
-                  </p>
-                  <div
-                    className="h-1.5 w-full rounded-full overflow-hidden"
-                    style={{ backgroundColor: 'var(--bg-elevated)' }}
-                  >
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.max(8, job.progress ?? 20)}%`,
-                        backgroundColor: 'var(--accent-sky)'
-                      }}
-                    />
-                  </div>
-                  {job.remoteJobId && (
-                    <div className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                      Job ID: {job.remoteJobId}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
+        <div
+          ref={contentRef}
+          className={feedLayout === 'list' ? 'max-w-4xl mx-auto space-y-5' : 'space-y-5'}
+        >
           {/* Completed Video Outputs */}
           {videoAssets.length === 0 && activeJobs.length === 0 ? (
             <div className="h-[58vh] flex flex-col items-center justify-center text-center gap-2">
@@ -187,15 +115,17 @@ export function VideoStudio() {
               </p>
             </div>
           ) : (
-            <div
-              className={
-                feedLayout === 'list'
-                  ? 'flex flex-col gap-4'
-                  : feedLayout === 'mosaic'
-                    ? 'columns-1 sm:columns-2 gap-4'
-                    : 'grid grid-cols-1 sm:grid-cols-2 gap-4'
-              }
-            >
+            <>
+              {videoAssets.length > 0 && (
+                <div
+                  className={
+                    feedLayout === 'list'
+                      ? 'flex flex-col gap-4'
+                      : feedLayout === 'mosaic'
+                        ? 'columns-1 sm:columns-2 gap-4'
+                        : 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+                  }
+                >
               {videoAssets.map((asset) => {
                 const run =
                   runByAssetId.get(asset.id) ??
@@ -431,7 +361,90 @@ export function VideoStudio() {
                   </div>
                 )
               })}
-            </div>
+                </div>
+              )}
+
+              {/* Active Async Jobs (bottom of feed where next delivery lands) */}
+              {activeJobs.length > 0 && (
+                <div className="space-y-2">
+                  <h3
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Active Video Jobs ({activeJobs.length})
+                  </h3>
+                  {activeJobs.map((job) => (
+                    <div
+                      key={job.id}
+                      className="rounded-xl border p-4 space-y-2.5"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--accent-border)'
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Loader2
+                            className="w-4 h-4 animate-spin"
+                            style={{ color: 'var(--status-streaming)' }}
+                          />
+                          <span className="text-xs font-semibold capitalize" style={{ color: 'var(--text-primary)' }}>
+                            {job.status}
+                          </span>
+                          <span className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                            {job.modelId}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {job.progress !== undefined && (
+                            <span
+                              className="text-xs font-mono tabular-nums"
+                              style={{ color: 'var(--accent-sky)' }}
+                            >
+                              {Math.round(job.progress)}%
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void cancelRun(job.id)}
+                            className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border cursor-pointer hover:opacity-80"
+                            style={{
+                              backgroundColor: 'var(--bg-elevated)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)'
+                            }}
+                            title="Cancel video job"
+                          >
+                            <X className="w-3 h-3" />
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {job.prompt}
+                      </p>
+                      <div
+                        className="h-1.5 w-full rounded-full overflow-hidden"
+                        style={{ backgroundColor: 'var(--bg-elevated)' }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.max(8, job.progress ?? 20)}%`,
+                            backgroundColor: 'var(--accent-sky)'
+                          }}
+                        />
+                      </div>
+                      {job.remoteJobId && (
+                        <div className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                          Job ID: {job.remoteJobId}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

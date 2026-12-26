@@ -452,7 +452,10 @@ export class UsageLedger {
             : null
 
         if (input.currentMonthlyCostUsd !== undefined) {
-          const trackedCostUsd = computeTrackedCostForMonth(current.entries, monthKey)
+          const trackedCostUsd =
+            current.monthlyTotalsUsd && typeof current.monthlyTotalsUsd[monthKey] === 'number'
+              ? roundUsd(current.monthlyTotalsUsd[monthKey])
+              : computeTrackedCostForMonth(current.entries, monthKey)
           const offsetUsd = roundUsd(input.currentMonthlyCostUsd - trackedCostUsd)
           nextMonthlyOffset = { monthKey, offsetUsd }
         }

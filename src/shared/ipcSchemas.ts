@@ -821,13 +821,18 @@ export const MuseActionsBlockSchema = z.object({
     .optional()
 })
 
+const SafeChatIdSchema = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid chat ID')
+
 export const MixedChatListInputSchema = z.object({
   projectId: z.string().min(1)
 })
 
 export const MixedChatGetInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1)
+  chatId: SafeChatIdSchema
 })
 
 export const MixedChatCreateInputSchema = z.object({
@@ -839,18 +844,18 @@ export const MixedChatCreateInputSchema = z.object({
 
 export const MixedChatRenameInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1),
+  chatId: SafeChatIdSchema,
   title: z.string().trim().min(1).max(200)
 })
 
 export const MixedChatDeleteInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1)
+  chatId: SafeChatIdSchema
 })
 
 export const MixedChatSendInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1),
+  chatId: SafeChatIdSchema,
   text: z.string().max(500_000),
   attachmentAssetIds: z.array(z.string().min(1)).max(50).optional(),
   sparkModelId: z.string().trim().min(1).max(128).optional(),
@@ -859,7 +864,7 @@ export const MixedChatSendInputSchema = z.object({
 
 export const MixedChatAnswerInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1),
+  chatId: SafeChatIdSchema,
   messageId: z.string().min(1),
   answers: z.record(z.union([z.string(), z.array(z.string())])),
   sparkModelId: z.string().trim().min(1).max(128).optional(),
@@ -868,12 +873,12 @@ export const MixedChatAnswerInputSchema = z.object({
 
 export const MixedChatRetryGenInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1),
+  chatId: SafeChatIdSchema,
   messageId: z.string().min(1),
   generationId: z.string().min(1)
 })
 
 export const MixedChatCancelInputSchema = z.object({
   projectId: z.string().min(1),
-  chatId: z.string().min(1)
+  chatId: SafeChatIdSchema
 })

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   FileAudio,
   FileCode,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../../store/useAppStore'
+import { useAutoScrollToBottom } from '../../../hooks/useAutoScrollToBottom'
 import { requestFocusInternalPrompt } from '../../settings/InternalPromptsModal'
 import { MixedMessageBubble } from './MixedMessageBubble'
 
@@ -76,31 +77,37 @@ export function MixedStudio() {
 
   const [draft, setDraft] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
-  const feedEndRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const messages = activeMixedChat?.messages ?? []
   const isStreaming = Boolean(mixedStreamingMessageId)
+  const lastMessage = messages[messages.length - 1]
 
   const attachedIdSet = useMemo(
     () => new Set(attachedInputs.map((a) => a.id)),
     [attachedInputs]
   )
 
-  useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length, activeMixedChatId, mixedStreamingMessageId])
+  const { containerRef, contentRef } = useAutoScrollToBottom({
+    resetDeps: [activeProject?.id, activeMixedChatId, messages.length, mixedStreamingMessageId],
+    stickDeps: [
+      lastMessage?.text,
+      lastMessage?.reasoningText,
+      lastMessage?.generations?.length,
+      lastMessage?.questions?.length
+    ]
+  })
 
   const handleSend = async (textOverride?: string) => {
     const text = (textOverride ?? draft).trim()
     if (!text || !activeProject || isStreaming) return
     const ids = textOverride ? [] : attachedInputs.map((a) => a.id)
-    if (!textOverride) {
+    const sent = await sendMixedMessage(text, ids)
+    if (sent && !textOverride) {
       setDraft('')
       clearAttachedInputs()
       setPickerOpen(false)
     }
-    await sendMixedMessage(text, ids)
   }
 
   const toggleAsset = (asset: AssetRef) => {
@@ -114,7 +121,7 @@ export function MixedStudio() {
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
       {/* Scrollable Chat Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+      <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
         {!activeProject ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-2">
             <Sparkles className="w-10 h-10" style={{ color: 'var(--accent-sky)' }} />
@@ -175,7 +182,7 @@ export function MixedStudio() {
             </div>
           </div>
         ) : (
-          <div className="max-w-4xl mx-auto flex flex-col gap-5 pb-4">
+          <div ref={contentRef} className="max-w-4xl mx-auto flex flex-col gap-5 pb-4">
             {messages.map((msg) => (
               <MixedMessageBubble
                 key={msg.id}
@@ -183,7 +190,6 @@ export function MixedStudio() {
                 isStreaming={msg.id === mixedStreamingMessageId}
               />
             ))}
-            <div ref={feedEndRef} />
           </div>
         )}
       </div>

@@ -289,7 +289,7 @@ export interface AppStoreState {
   selectMixedChat: (chatId: string) => Promise<MixedChatSession | null>
   renameMixedChat: (chatId: string, title: string) => Promise<void>
   deleteMixedChat: (chatId: string) => Promise<void>
-  sendMixedMessage: (text: string, attachmentAssetIds?: string[]) => Promise<void>
+  sendMixedMessage: (text: string, attachmentAssetIds?: string[]) => Promise<boolean>
   answerMixedQuestions: (
     messageId: string,
     answers: Record<string, string | string[]>
@@ -402,6 +402,7 @@ function makeId(prefix: string): string {
 
 function projectScopedReset() {
   return {
+    isRunning: false,
     attachedInputs: [] as AssetRef[],
     selectedAssetId: null as string | null,
     runs: [] as RunRecord[],
@@ -1539,27 +1540,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         effectiveStudioMode === 'segment' ? overrides?.segment ?? state.segmentParams : undefined
     }
 
-    set((s) => ({
+    set({
       isRunning: true,
       activeStreamText: '',
       activeStreamReasoning: '',
-      activeRefinedPrompt: null,
-      outputIterationCount: usedTemplateOutputName
-        ? s.outputIterationCount + 1
-        : s.outputIterationCount
-    }))
+      activeRefinedPrompt: null
+    })
 
     let res: Awaited<ReturnType<typeof window.muse.runs.execute>>
     try {
       res = await window.muse.runs.execute(request)
     } catch (err) {
-      set({ isRunning: false })
+      if (get().activeProject?.id === project.id) {
+        set({ isRunning: false })
+      }
       const message = err instanceof Error ? err.message : 'Run execution failed.'
       get().pushToast('error', message)
       return null
     }
     if (res.ok) {
       const record = res.data
+      if (get().activeProject?.id !== project.id) {
+        return record
+      }
       set((s) => {
         const exists = s.runs.some((r) => r.id === record.id)
         const runs = exists
@@ -1572,7 +1575,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return {
           runs,
           activeRunId: record.id,
-          isRunning: finished ? false : s.isRunning
+          isRunning: finished ? false : s.isRunning,
+          outputIterationCount: usedTemplateOutputName
+            ? s.outputIterationCount + 1
+            : s.outputIterationCount
         }
       })
       void get().refreshAssets(project.id)
@@ -1580,6 +1586,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return record
     }
 
+    if (get().activeProject?.id !== project.id) {
+      return null
+    }
     set({ isRunning: false })
     if (res.error.code === 'BUDGET_LIMIT_EXCEEDED') {
       void get().refreshUsage(project.id)
@@ -1632,18 +1641,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         : state.selectedModelByStudio.voice || 'muse-voice-transcribe-1.0'
 
     set({ realtimeState: 'connecting' })
-    const res = await window.muse.runs.realtimeStart({
-      projectId: project.id,
-      modelId,
-      mode,
-      language: state.voiceParams.language,
-      delegatedModelId: state.voiceParams.delegatedModelId,
-      outputSubfolder:
-        state.subfolderManuallyOverridden && state.activeSubfolder
-          ? state.activeSubfolder
-          : DEFAULT_SUBFOLDER_BY_STUDIO.voice,
-      sampleRate: state.voiceParams.sampleRate
-    })
+    let res: Awaited<ReturnType<typeof window.muse.runs.realtimeStart>>
+    try {
+      res = await window.muse.runs.realtimeStart({
+        projectId: project.id,
+        modelId,
+        mode,
+        language: state.voiceParams.language,
+        delegatedModelId: state.voiceParams.delegatedModelId,
+        outputSubfolder:
+          state.subfolderManuallyOverridden && state.activeSubfolder
+            ? state.activeSubfolder
+            : DEFAULT_SUBFOLDER_BY_STUDIO.voice,
+        sampleRate: state.voiceParams.sampleRate
+      })
+    } catch (err) {
+      set({ realtimeState: 'error' })
+      const message = err instanceof Error ? err.message : 'Failed to start realtime session.'
+      get().pushToast('error', message)
+      return false
+    }
 
     if (res.ok) {
       set({
@@ -1667,10 +1684,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   sendRealtimeChunk: async (input) => {
     const sessionId = get().realtimeSessionId
     if (!sessionId || !window.muse) return
-    await window.muse.runs.realtimeSend({
-      sessionId,
-      ...input
-    })
+    try {
+      await window.muse.runs.realtimeSend({
+        sessionId,
+        ...input
+      })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to send realtime chunk.'
+      get().pushToast('error', message)
+    }
   },
 
   stopRealtime: async () => {
@@ -1838,6 +1860,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (!window.muse) return
     const pid = projectId !== undefined ? projectId : get().activeProject?.id ?? null
     const res = await window.muse.usage.getSummary({ projectId: pid })
+    if (pid !== null && get().activeProject?.id !== pid) return
     if (res.ok) {
       set({ usageSummary: res.data })
     }
@@ -1846,14 +1869,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   refreshUsageEntries: async (scope, limit = 100) => {
     if (!window.muse) return
     set({ isLoadingUsage: true })
+    const activeProjectId = get().activeProject?.id ?? null
+    const effectiveScope = scope ?? (activeProjectId ? get().usageScopeFilter : 'global')
     try {
-      const activeProjectId = get().activeProject?.id ?? null
-      const effectiveScope = scope ?? (activeProjectId ? get().usageScopeFilter : 'global')
       const res = await window.muse.usage.listEntries({
         scope: effectiveScope,
         projectId: effectiveScope === 'project' ? activeProjectId : null,
         limit
       })
+      if (effectiveScope === 'project' && get().activeProject?.id !== activeProjectId) return
       if (res.ok) {
         set({ usageEntries: res.data })
       }
@@ -2031,17 +2055,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const pid = state.activeProject?.id
     if (!pid || !window.muse) {
       state.pushToast('warning', 'Open a project folder first.')
-      return
+      return false
     }
     if (!state.keyStatus.configured) {
       state.pushToast('warning', 'Please configure your Meta Model API key first.')
       set({ apiKeyModalOpen: true })
-      return
+      return false
     }
     let chatId = state.activeMixedChatId
     if (!chatId) {
       const created = await state.createMixedChat()
-      if (!created) return
+      if (!created) return false
       chatId = created.id
     }
     try {
@@ -2057,12 +2081,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (res.ok) {
         set({ activeMixedChat: res.data, activeMixedChatId: res.data.id })
         void get().refreshMixedChats(pid)
+        return true
       } else {
         get().pushToast('error', res.error.message)
+        return false
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to send message.'
       get().pushToast('error', message)
+      return false
     }
   },
 
