@@ -58,6 +58,7 @@ export interface PromptRefinementSystemPromptOptions {
   targetModelId: string
   targetModel?: ModelInfo
   request: RunRequest
+  userPrompt?: string
   inputAssetCount: number
   inputAssetNames?: string[]
   customPrompts?: Record<string, CustomPromptEntry>
@@ -71,53 +72,41 @@ export function buildPromptRefinementSystemPrompt(
     targetModelId,
     targetModel,
     request,
+    userPrompt: explicitUserPrompt,
     inputAssetCount,
     inputAssetNames,
     customPrompts
   } = options
   const modelLabel = targetModel ? `${targetModel.name} (${targetModelId})` : targetModelId
+  const targetModelLine = modelLabel ? `Target model: ${modelLabel}` : ''
   const modelDesc = targetModel?.description ? `Model notes: ${targetModel.description}` : ''
   const studioDetails = buildStudioDetails(studioMode, request, inputAssetCount)
-  const attachmentGuidance =
-    inputAssetCount > 0 || (inputAssetNames && inputAssetNames.length > 0)
-      ? [
-          inputAssetNames && inputAssetNames.length > 0
-            ? `Attached input assets: ${inputAssetNames.join(', ')}.`
-            : null,
-          'If the user prompt references an attached asset using @filename (such as, but not limited to, referencing an exact attached filename with @), treat @filename as referring to that attached input asset, preserve clear references to the attached input(s) for the target model, and do NOT invent unattached filenames.'
-        ]
-          .filter(Boolean)
-          .join(' ')
-      : ''
+  const userPrompt = explicitUserPrompt ?? request.prompt ?? ''
+  const referenceMaterial =
+    inputAssetNames && inputAssetNames.length > 0
+      ? `Attached assets: ${inputAssetNames.join(', ')}`
+      : inputAssetCount > 0
+        ? `${inputAssetCount} attached asset(s)`
+        : 'None'
+  const attachedAssetsLine =
+    inputAssetNames && inputAssetNames.length > 0
+      ? `Attached input assets: ${inputAssetNames.join(', ')}.`
+      : inputAssetCount > 0
+        ? `Attached input assets count: ${inputAssetCount}.`
+        : ''
 
   const promptId = getPromptRefinerIdForStudio(studioMode)
-  const { template, isCustomized } = selectPromptTemplate(promptId, customPrompts)
+  const { template } = selectPromptTemplate(promptId, customPrompts)
   let rendered = substitutePromptPlaceholders(template, {
+    user_prompt: userPrompt,
+    reference_material: referenceMaterial,
     modelLabel,
-    studioMode,
-    modelDesc,
-    studioDetails,
-    studioGuidance: studioDetails,
-    attachmentGuidance
-  })
+    studioMode
+  }).trimEnd()
 
-  if (!isCustomized) {
-    rendered = rendered
-      .split('\n')
-      .filter((line) => line.trim().length > 0)
-      .join('\n')
-  }
-
-  if (
-    studioDetails &&
-    !template.includes('{{studioDetails}}') &&
-    !template.includes('{{studioGuidance}}')
-  ) {
-    rendered = `${rendered.trimEnd()}\n\n${studioDetails}`
-  }
-
-  if (attachmentGuidance && !template.includes('{{attachmentGuidance}}')) {
-    rendered = `${rendered.trimEnd()}\n\n${attachmentGuidance}`
+  const runtimeFacts = [targetModelLine, modelDesc, studioDetails, attachedAssetsLine].filter(Boolean)
+  if (runtimeFacts.length > 0) {
+    rendered = `${rendered}\n\n<runtime_context>\n${runtimeFacts.join('\n')}\n</runtime_context>`
   }
 
   return rendered

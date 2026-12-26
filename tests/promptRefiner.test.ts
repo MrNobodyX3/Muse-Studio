@@ -57,11 +57,17 @@ describe('promptRefiner', () => {
         inputAssetCount: 0
       })
 
-      expect(prompt).toContain('Muse Image 2.0 (muse-image-2.0)')
+      expect(prompt).toContain('Target model: Muse Image 2.0 (muse-image-2.0)')
       expect(prompt).toContain('aspect ratio 16:9')
+      expect(prompt).toContain('User prompt: a cozy cabin')
+      expect(prompt).toContain('Reference material: None')
       expect(prompt).toContain('Output ONLY the final refined prompt text itself.')
       expect(prompt).toContain('Here is your prompt:')
       expect(prompt).toContain('markdown code fences')
+      expect(prompt).toContain('<attachment_rules>')
+      expect(prompt).toContain('@filename')
+      expect(prompt).toContain('do NOT invent unattached filenames')
+      expect(prompt).toContain('<runtime_context>')
     })
 
     it('includes video, voice, and segment modality guidance', () => {
@@ -70,10 +76,13 @@ describe('promptRefiner', () => {
         targetModelId: 'muse-video-2.0',
         targetModel: getBuiltinModel('muse-video-2.0'),
         request: { ...baseRequest, studioMode: 'video', modelId: 'muse-video-2.0', video: { durationSeconds: 8 } },
+        userPrompt: 'a drone flyover',
         inputAssetCount: 0
       })
       expect(videoPrompt).toContain('8s duration')
       expect(videoPrompt).toContain('camera movement')
+      expect(videoPrompt).toContain('User prompt: a drone flyover')
+      expect(videoPrompt).toContain('Reference material: None')
 
       const voicePrompt = buildPromptRefinementSystemPrompt({
         studioMode: 'voice',
@@ -83,6 +92,9 @@ describe('promptRefiner', () => {
         inputAssetCount: 1
       })
       expect(voicePrompt).toContain('voice/audio')
+      expect(voicePrompt).toContain('dialogue or spoken/voice text')
+      expect(voicePrompt).toContain('as close as possible')
+      expect(voicePrompt).toContain('Reference material: 1 attached asset(s)')
 
       const segmentPrompt = buildPromptRefinementSystemPrompt({
         studioMode: 'segment',
@@ -93,7 +105,8 @@ describe('promptRefiner', () => {
         inputAssetNames: ['dog.png']
       })
       expect(segmentPrompt).toContain('SAM 3.1')
-      expect(segmentPrompt).toContain('noun phrases')
+      expect(segmentPrompt).toContain('noun phrase')
+      expect(segmentPrompt).toContain('Reference material: Attached assets: dog.png')
       expect(segmentPrompt).toContain('Attached input assets: dog.png.')
       expect(segmentPrompt).toContain('@filename')
       expect(segmentPrompt).toContain('do NOT invent unattached filenames')
@@ -300,7 +313,7 @@ describe('RunOrchestrator prompt chaining', () => {
     expect(mockRunReasoning.mock.calls[0][1].modelId).toBe('muse-spark-1.3')
   })
 
-  it('skips prompt refinement for blank prompts and voice studio', async () => {
+  it('skips prompt refinement for blank prompts and chains refinement for voice studio', async () => {
     mockGenerateImages.mockResolvedValue({
       endpoint: '/v1/images/generations',
       images: [{ data: Buffer.from('png'), mimeType: 'image/png', extension: 'png' }],
@@ -323,6 +336,13 @@ describe('RunOrchestrator prompt chaining', () => {
     expect(blankPromptResult.refinedPrompt).toBeUndefined()
     expect(mockRunReasoning).not.toHaveBeenCalled()
 
+    mockRunReasoning.mockResolvedValue({
+      endpoint: '/v1/chat/completions',
+      text: 'Transcribe the meeting clearly.',
+      reasoningText: '',
+      usage: { inputTokens: 100, outputTokens: 20 }
+    })
+
     const voiceResult = await orchestrator.executeRun({
       projectId: 'proj-1',
       studioMode: 'voice',
@@ -336,8 +356,11 @@ describe('RunOrchestrator prompt chaining', () => {
     })
 
     expect(voiceResult.status).toBe('failed')
-    expect(voiceResult.refinedPrompt).toBeUndefined()
-    expect(mockRunReasoning).not.toHaveBeenCalled()
+    expect(voiceResult.refinedPrompt).toBe('Transcribe the meeting clearly.')
+    expect(mockRunReasoning).toHaveBeenCalledTimes(1)
+    expect(mockRunReasoning.mock.calls[0][1].params.systemPrompt).toContain(
+      'dialogue or spoken/voice text'
+    )
   })
 
   it('preserves promptReasoningCostUsd on record.costUsd when downstream generation fails', async () => {

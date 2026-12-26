@@ -45,7 +45,7 @@ export function buildMixedSparkSystemPrompt(options: {
   assets?: AssetRef[]
   customPrompts?: Record<string, CustomPromptEntry>
 }): string {
-  const assetList =
+  const referenceMaterial =
     options.assets && options.assets.length > 0
       ? options.assets
           .slice(0, 40)
@@ -55,12 +55,21 @@ export function buildMixedSparkSystemPrompt(options: {
 
   const { template } = selectPromptTemplate('mixed-spark', options.customPrompts)
   let rendered = substitutePromptPlaceholders(template, {
-    assetList,
-    assets: assetList
+    reference_material: referenceMaterial,
+    assetList: referenceMaterial,
+    assets: referenceMaterial
   })
 
-  if (!template.includes('{{assetList}}') && !template.includes('{{assets}}')) {
-    rendered = `${rendered.trimEnd()}\n\nAvailable project assets (you may reference their ids in inputAssetIds):\n${assetList}`
+  const hasAssetPlaceholder =
+    template.includes('{reference_material}') ||
+    template.includes('{{reference_material}}') ||
+    template.includes('{{assetList}}') ||
+    template.includes('{assetList}') ||
+    template.includes('{{assets}}') ||
+    template.includes('{assets}')
+
+  if (!hasAssetPlaceholder) {
+    rendered = `${rendered.trimEnd()}\n\nAvailable project assets (you may reference their ids in inputAssetIds):\n${referenceMaterial}`
   }
 
   if (options.customSystemPrompt?.trim()) {

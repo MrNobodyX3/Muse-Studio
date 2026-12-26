@@ -1,35 +1,50 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
+  AudioLines,
+  Clapperboard,
   Eye,
   EyeOff,
   FileCode2,
+  Image as ImageIcon,
   Info,
   Loader2,
   RotateCcw,
   Save,
+  Scan,
   Sparkles,
   X
 } from 'lucide-react'
-import type { InternalPromptId, InternalPromptInfo } from '@shared/internalPrompts'
+import {
+  getPromptRefinerIdForStudio,
+  type InternalPromptId,
+  type InternalPromptInfo
+} from '@shared/internalPrompts'
 import type { StudioMode } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 
-function isPromptVisibleForStudio(id: InternalPromptId, studio: StudioMode): boolean {
-  switch (studio) {
-    case 'mixed':
-      return id === 'mixed-spark'
-    case 'image':
-      return id === 'prompt-refiner-image'
-    case 'video':
-      return id === 'prompt-refiner-video'
-    case 'segment':
-      return id === 'prompt-refiner-segment'
-    case 'voice':
-      return id === 'prompt-refiner-voice'
-    case 'reasoning':
-      return id !== 'mixed-spark'
-  }
+interface ModalityTabConfig {
+  id: InternalPromptId
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}
+
+const MODALITY_TABS: readonly ModalityTabConfig[] = [
+  { id: 'prompt-refiner-image', label: 'Image', icon: ImageIcon },
+  { id: 'prompt-refiner-video', label: 'Video', icon: Clapperboard },
+  { id: 'prompt-refiner-segment', label: 'Segment', icon: Scan },
+  { id: 'prompt-refiner-voice', label: 'Voice', icon: AudioLines }
+]
+
+const MIXED_TAB: ModalityTabConfig = {
+  id: 'mixed-spark',
+  label: 'Mixed',
+  icon: Sparkles
+}
+
+function resolveDefaultPromptId(studio: StudioMode): InternalPromptId {
+  if (studio === 'mixed') return 'mixed-spark'
+  return getPromptRefinerIdForStudio(studio)
 }
 
 let pendingFocusPromptId: InternalPromptId | null = null
@@ -40,6 +55,44 @@ let pendingFocusPromptId: InternalPromptId | null = null
  */
 export function requestFocusInternalPrompt(id: InternalPromptId): void {
   pendingFocusPromptId = id
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Highlight only exact parameter tokens from `allowedTokens` without adding
+ * horizontal padding, borders, or bolding that would shift character widths.
+ */
+function renderHighlightedPrompt(text: string, allowedTokens: readonly string[]): ReactNode {
+  if (!text || allowedTokens.length === 0) return text
+
+  const tokenSet = new Set(allowedTokens)
+  const pattern = new RegExp(
+    `(${allowedTokens
+      .slice()
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp)
+      .join('|')})`,
+    'g'
+  )
+
+  return text.split(pattern).map((part, index) => {
+    if (!tokenSet.has(part)) return part
+    return (
+      <span
+        key={index}
+        className="rounded-[3px]"
+        style={{
+          backgroundColor: 'var(--accent-soft)',
+          color: 'var(--accent-sky)'
+        }}
+      >
+        {part}
+      </span>
+    )
+  })
 }
 
 interface PromptCardProps {
@@ -64,6 +117,20 @@ function InternalPromptCard({
   const [draft, setDraft] = useState(activeText)
   const [showDefault, setShowDefault] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const backdropRef = useRef<HTMLDivElement>(null)
+
+  const allowedTokens = useMemo(
+    () => prompt.placeholders.map((p) => p.token),
+    [prompt.placeholders]
+  )
+
+  const syncScroll = () => {
+    if (backdropRef.current && textareaRef.current) {
+      backdropRef.current.scrollTop = textareaRef.current.scrollTop
+      backdropRef.current.scrollLeft = textareaRef.current.scrollLeft
+    }
+  }
 
   // Sync draft when stored prompt changes (e.g. after save/reset/refresh)
   useEffect(() => {
@@ -73,6 +140,10 @@ function InternalPromptCard({
       setConfirmReset(false)
     }
   }, [activeText, prompt.isCustomized])
+
+  useEffect(() => {
+    syncScroll()
+  }, [draft])
 
   const hasUnsavedChanges = draft !== activeText
   const canSave = hasUnsavedChanges && draft.trim().length > 0 && !isSaving
@@ -215,19 +286,38 @@ function InternalPromptCard({
             </span>
           )}
         </div>
-        <textarea
-          id={`prompt-editor-${prompt.id}`}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={10}
-          spellCheck={false}
-          className="w-full rounded-lg border p-3 font-mono text-xs leading-relaxed outline-none resize-y min-h-[160px]"
+        <div
+          className="relative rounded-lg border overflow-hidden"
           style={{
             backgroundColor: 'var(--bg-input)',
-            borderColor: hasUnsavedChanges ? 'var(--accent-border)' : 'var(--border-subtle)',
-            color: 'var(--text-primary)'
+            borderColor: hasUnsavedChanges ? 'var(--accent-border)' : 'var(--border-subtle)'
           }}
-        />
+        >
+          <div
+            ref={backdropRef}
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute inset-0 overflow-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            {renderHighlightedPrompt(draft, allowedTokens)}
+            {draft.endsWith('\n') ? '\u200b' : null}
+          </div>
+          <textarea
+            ref={textareaRef}
+            id={`prompt-editor-${prompt.id}`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onScroll={syncScroll}
+            rows={10}
+            spellCheck={false}
+            className="relative z-10 block w-full p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words outline-none resize-y min-h-[160px] bg-transparent border-0"
+            style={{
+              backgroundColor: 'transparent',
+              color: 'transparent',
+              caretColor: 'var(--text-primary)'
+            }}
+          />
+        </div>
       </div>
 
       {/* View Built-in Default Toggle */}
@@ -252,7 +342,7 @@ function InternalPromptCard({
               color: 'var(--text-secondary)'
             }}
           >
-            {prompt.defaultTemplate}
+            {renderHighlightedPrompt(prompt.defaultTemplate, allowedTokens)}
           </pre>
         </div>
       )}
@@ -392,17 +482,40 @@ export function InternalPromptsModal() {
   const isSaving = useAppStore((s) => s.isSavingInternalPrompt)
   const saveCustomInternalPrompt = useAppStore((s) => s.saveCustomInternalPrompt)
   const resetInternalPrompt = useAppStore((s) => s.resetInternalPrompt)
+  const [selectedPromptId, setSelectedPromptId] = useState<InternalPromptId>(() =>
+    resolveDefaultPromptId(activeStudio)
+  )
   const [highlightedId, setHighlightedId] = useState<InternalPromptId | null>(null)
 
-  const visiblePrompts = internalPrompts.filter((p) =>
-    isPromptVisibleForStudio(p.id, activeStudio)
-  )
+  const isMixedStudio = activeStudio === 'mixed'
+  const availableTabs = isMixedStudio ? [MIXED_TAB] : MODALITY_TABS
+  const selectedPrompt = internalPrompts.find((p) => p.id === selectedPromptId)
 
   useEffect(() => {
     if (!open) {
       setHighlightedId(null)
       return
     }
+
+    const fallbackId = resolveDefaultPromptId(activeStudio)
+    const pendingId = pendingFocusPromptId
+    pendingFocusPromptId = null
+
+    const allowedIds =
+      activeStudio === 'mixed'
+        ? [MIXED_TAB.id]
+        : MODALITY_TABS.map((tab) => tab.id)
+
+    if (pendingId && allowedIds.includes(pendingId)) {
+      setSelectedPromptId(pendingId)
+      setHighlightedId(pendingId)
+    } else {
+      setSelectedPromptId(fallbackId)
+    }
+  }, [open, activeStudio])
+
+  useEffect(() => {
+    if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpen(false)
@@ -413,27 +526,23 @@ export function InternalPromptsModal() {
   }, [open, setOpen])
 
   useEffect(() => {
-    if (!open || !pendingFocusPromptId) return
-    const targetId = pendingFocusPromptId
-    if (!visiblePrompts.some((p) => p.id === targetId)) return
-
-    pendingFocusPromptId = null
-    setHighlightedId(targetId)
+    if (!open || !highlightedId) return
+    if (selectedPrompt?.id !== highlightedId) return
 
     const rafId = requestAnimationFrame(() => {
       document
-        .getElementById(`internal-prompt-card-${targetId}`)
+        .getElementById(`internal-prompt-card-${highlightedId}`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     })
     const timer = window.setTimeout(() => {
-      setHighlightedId((curr) => (curr === targetId ? null : curr))
+      setHighlightedId((curr) => (curr === highlightedId ? null : curr))
     }, 2500)
 
     return () => {
       cancelAnimationFrame(rafId)
       window.clearTimeout(timer)
     }
-  }, [open, visiblePrompts])
+  }, [open, highlightedId, selectedPrompt?.id])
 
   if (!open) return null
 
@@ -494,6 +603,69 @@ export function InternalPromptsModal() {
           </button>
         </div>
 
+        {/* Modality Selector Bar */}
+        <div
+          className="px-5 py-2.5 border-b shrink-0 flex items-center justify-between gap-3 flex-wrap"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)'
+          }}
+        >
+          <div
+            role="tablist"
+            aria-label="Prompt modalities"
+            className="inline-flex items-center gap-1 p-1 rounded-xl border"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)'
+            }}
+          >
+            {availableTabs.map((tab) => {
+              const Icon = tab.icon
+              const isSelected = selectedPromptId === tab.id
+              const promptInfo = internalPrompts.find((p) => p.id === tab.id)
+              const isCustomized = Boolean(promptInfo?.isCustomized)
+
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    setSelectedPromptId(tab.id)
+                    setHighlightedId(null)
+                  }}
+                  className="h-7 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: isSelected ? 'var(--accent-soft)' : 'transparent',
+                    color: isSelected ? 'var(--accent-sky)' : 'var(--text-secondary)',
+                    border: isSelected
+                      ? '1px solid var(--accent-border)'
+                      : '1px solid transparent'
+                  }}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  {isCustomized && (
+                    <span
+                      title="Customized prompt"
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: 'var(--accent-sky)' }}
+                    />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            {isMixedStudio
+              ? 'Dedicated prompt for Mixed Studio (Muse Spark).'
+              : 'Each modality has its own prompt and saves independently.'}
+          </span>
+        </div>
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Update Policy Info Banner */}
@@ -520,20 +692,16 @@ export function InternalPromptsModal() {
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading internal prompts...
             </div>
-          ) : (
-            <div className="space-y-4">
-              {visiblePrompts.map((prompt) => (
-                <InternalPromptCard
-                  key={prompt.id}
-                  prompt={prompt}
-                  isSaving={isSaving}
-                  isHighlighted={highlightedId === prompt.id}
-                  onSave={saveCustomInternalPrompt}
-                  onReset={resetInternalPrompt}
-                />
-              ))}
-            </div>
-          )}
+          ) : selectedPrompt ? (
+            <InternalPromptCard
+              key={selectedPrompt.id}
+              prompt={selectedPrompt}
+              isSaving={isSaving}
+              isHighlighted={highlightedId === selectedPrompt.id}
+              onSave={saveCustomInternalPrompt}
+              onReset={resetInternalPrompt}
+            />
+          ) : null}
         </div>
       </div>
     </div>

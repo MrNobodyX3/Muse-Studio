@@ -1500,9 +1500,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ? state.activeSubfolder
         : DEFAULT_SUBFOLDER_BY_STUDIO[effectiveStudioMode])
     const isPromptRefinable =
-      effectiveStudioMode !== 'reasoning' &&
-      effectiveStudioMode !== 'voice' &&
-      targetModel?.capability !== 'reasoning'
+      effectiveStudioMode !== 'reasoning' && targetModel?.capability !== 'reasoning'
     const fallbackReasoningModelId =
       state.models.find((m) => m.capability === 'reasoning' && m.availableInApi !== false)?.id ??
       DEFAULT_MODEL_BY_STUDIO.reasoning

@@ -23,47 +23,45 @@ import type { ProjectManager } from '../src/main/workspace/projectManager'
 
 describe('internalPrompts registry & resolution', () => {
   it('resolves uncustomized prompts to built-in defaults and picks up bumped default versions', () => {
-    const v1Defs: readonly InternalPromptDefinition[] = BUILTIN_INTERNAL_PROMPTS
-    const v1Resolved = resolveInternalPrompt(
+    const v4Defs: readonly InternalPromptDefinition[] = BUILTIN_INTERNAL_PROMPTS
+    const v4Resolved = resolveInternalPrompt(
       'prompt-refiner-image',
       undefined,
       {
-        modelLabel: 'Muse Image 2.0 (muse-image-2.0)',
-        modelDesc: '',
-        studioDetails: 'Target modality: image generation.',
-        attachmentGuidance: ''
+        user_prompt: 'a cabin in snow',
+        reference_material: 'Attached assets: cabin.png'
       },
-      v1Defs
+      v4Defs
     )
-    expect(v1Resolved).toContain('Muse Image 2.0 (muse-image-2.0)')
-    expect(v1Resolved).toContain('Target modality: image generation.')
+    expect(v4Resolved).toContain('User prompt: a cabin in snow')
+    expect(v4Resolved).toContain('Reference material: Attached assets: cabin.png')
+    expect(v4Resolved).toContain('<attachment_rules>')
+    expect(v4Resolved).toContain('@filename')
 
-    const v3Defs: readonly InternalPromptDefinition[] = BUILTIN_INTERNAL_PROMPTS.map((def) =>
+    const v5Defs: readonly InternalPromptDefinition[] = BUILTIN_INTERNAL_PROMPTS.map((def) =>
       def.id === 'prompt-refiner-image'
         ? {
             ...def,
-            version: 3,
-            defaultTemplate: 'V3 SYSTEM PROMPT for {{modelLabel}}:\n{{studioDetails}}'
+            version: 5,
+            defaultTemplate: 'V5 SYSTEM PROMPT: {user_prompt} / {reference_material}'
           }
         : def
     )
 
-    const v3Resolved = resolveInternalPrompt(
+    const v5Resolved = resolveInternalPrompt(
       'prompt-refiner-image',
       undefined,
       {
-        modelLabel: 'Muse Image 2.0 (muse-image-2.0)',
-        studioDetails: 'Target modality: image generation.'
+        user_prompt: 'a cabin in snow',
+        reference_material: 'None'
       },
-      v3Defs
+      v5Defs
     )
-    expect(v3Resolved).toBe(
-      'V3 SYSTEM PROMPT for Muse Image 2.0 (muse-image-2.0):\nTarget modality: image generation.'
-    )
+    expect(v5Resolved).toBe('V5 SYSTEM PROMPT: a cabin in snow / None')
 
-    const viewModels = buildInternalPromptViewModels(undefined, v3Defs)
+    const viewModels = buildInternalPromptViewModels(undefined, v5Defs)
     const refinerVm = viewModels.find((item) => item.id === 'prompt-refiner-image')
-    expect(refinerVm?.version).toBe(3)
+    expect(refinerVm?.version).toBe(5)
     expect(refinerVm?.isCustomized).toBe(false)
     expect(refinerVm?.hasNewerDefault).toBe(false)
   })
@@ -103,7 +101,7 @@ describe('internalPrompts registry & resolution', () => {
     expect(sparkVm?.customEntry?.content).toBe('My custom Spark prompt.\nAssets:\n{{assetList}}')
   })
 
-  it('substitutes placeholders and falls back cleanly if user removes {{studioGuidance}} or {{assetList}}', () => {
+  it('appends runtime context cleanly for custom refiner prompts and falls back if user removes {{assetList}}', () => {
     const baseRequest: RunRequest = {
       projectId: 'proj-1',
       studioMode: 'image',
@@ -123,11 +121,12 @@ describe('internalPrompts registry & resolution', () => {
         'prompt-refiner-image': {
           content: 'Custom refiner instructions only.',
           updatedAt: '2026-12-26T00:00:00.000Z',
-          baseVersion: 2
+          baseVersion: 3
         }
       }
     })
     expect(refinerWithoutPlaceholder).toContain('Custom refiner instructions only.')
+    expect(refinerWithoutPlaceholder).toContain('<runtime_context>')
     expect(refinerWithoutPlaceholder).toContain('aspect ratio 16:9')
     expect(refinerWithoutPlaceholder).toContain('Attached input assets: ref.png.')
 
@@ -187,11 +186,11 @@ describe('SettingsStore customPrompts persistence & reset', () => {
     expect(rawBefore.customPrompts).toBeUndefined()
 
     // Save custom prompt override
-    const afterSet = await store.setCustomPrompt('prompt-refiner-image', 'Custom refiner {{studioDetails}}')
+    const afterSet = await store.setCustomPrompt('prompt-refiner-image', 'Custom refiner {{modelLabel}}')
     expect(afterSet.customPrompts?.['prompt-refiner-image']?.content).toBe(
-      'Custom refiner {{studioDetails}}'
+      'Custom refiner {{modelLabel}}'
     )
-    expect(afterSet.customPrompts?.['prompt-refiner-image']?.baseVersion).toBe(2)
+    expect(afterSet.customPrompts?.['prompt-refiner-image']?.baseVersion).toBe(4)
 
     const rawAfterSet = JSON.parse(
       await readFile(path.join(tempDir, 'settings.json'), 'utf8')
@@ -227,9 +226,9 @@ describe('SettingsStore customPrompts persistence & reset', () => {
     }
     const customPrompts: Record<string, CustomPromptEntry> = {
       'prompt-refiner-image': {
-        content: 'ONLY IMAGE CUSTOM {{studioDetails}}',
+        content: 'ONLY IMAGE CUSTOM {{modelLabel}}',
         updatedAt: '2026-12-26T00:00:00.000Z',
-        baseVersion: 2
+        baseVersion: 3
       }
     }
 
@@ -253,11 +252,40 @@ describe('SettingsStore customPrompts persistence & reset', () => {
     expect(videoPrompt).toContain('Video Studio')
   })
 
-  it('uses bumped v2 defaults with structural skeletons and no bare "such as"', () => {
+  it('uses bumped v5 voice / v4 refiner / v3 spark defaults with only {user_prompt} and {reference_material} placeholders and no {{...}} brackets', () => {
     const bareSuchAsRe = /such as(?!,\s*but not limited to)/i
+    const doubleBraceRe = /\{\{[^}]+\}\}/
     for (const def of BUILTIN_INTERNAL_PROMPTS) {
-      expect(def.version).toBe(2)
+      expect(def.defaultTemplate).not.toMatch(doubleBraceRe)
       expect(def.defaultTemplate).not.toMatch(bareSuchAsRe)
+      if (def.id === 'prompt-refiner-voice') {
+        expect(def.version).toBe(5)
+        expect(def.defaultTemplate).toContain('<attachment_rules>')
+        expect(def.defaultTemplate).toContain('@filename')
+        expect(def.defaultTemplate).toContain('{user_prompt}')
+        expect(def.defaultTemplate).toContain('{reference_material}')
+        expect(def.defaultTemplate).toContain('dialogue or spoken/voice text')
+        expect(def.defaultTemplate).toContain('as close as possible')
+        expect(def.defaultTemplate).toContain('typos, grammar')
+        expect(def.placeholders.map((p) => p.token)).toEqual([
+          '{user_prompt}',
+          '{reference_material}'
+        ])
+      } else if (def.id.startsWith('prompt-refiner-')) {
+        expect(def.version).toBe(4)
+        expect(def.defaultTemplate).toContain('<attachment_rules>')
+        expect(def.defaultTemplate).toContain('@filename')
+        expect(def.defaultTemplate).toContain('{user_prompt}')
+        expect(def.defaultTemplate).toContain('{reference_material}')
+        expect(def.placeholders.map((p) => p.token)).toEqual([
+          '{user_prompt}',
+          '{reference_material}'
+        ])
+      } else {
+        expect(def.version).toBe(3)
+        expect(def.defaultTemplate).toContain('{reference_material}')
+        expect(def.placeholders.map((p) => p.token)).toEqual(['{reference_material}'])
+      }
     }
 
     const baseRequest: RunRequest = {
@@ -272,18 +300,43 @@ describe('SettingsStore customPrompts persistence & reset', () => {
         studioMode,
         targetModelId: 'muse-image-2.0',
         request: { ...baseRequest, studioMode },
+        userPrompt: 'a dramatic mountain',
         inputAssetCount: 1,
         inputAssetNames: ['input.png']
       })
       expect(rendered).toContain('<role>')
+      expect(rendered).toContain('<attachment_rules>')
+      expect(rendered).toContain('<input>')
+      expect(rendered).toContain('User prompt: a dramatic mountain')
+      expect(rendered).toContain('Reference material: Attached assets: input.png')
       expect(rendered).toContain('<output_contract>')
+      expect(rendered).toContain('<runtime_context>')
+      expect(rendered).toContain('Target model: muse-image-2.0')
       expect(rendered).not.toMatch(bareSuchAsRe)
     }
 
-    const sparkRendered = buildMixedSparkSystemPrompt({})
+    const sparkRendered = buildMixedSparkSystemPrompt({
+      assets: [
+        {
+          id: 'asset-1',
+          projectId: 'proj-1',
+          kind: 'reference',
+          modality: 'image',
+          filename: 'hero.png',
+          relativePath: 'references/hero.png',
+          mimeType: 'image/png',
+          sizeBytes: 123,
+          sha256: 'abc123',
+          url: 'muse-asset://proj-1/references/hero.png',
+          createdAt: '2026-12-26T00:00:00.000Z'
+        }
+      ]
+    })
     expect(sparkRendered).toContain('<role_and_objective>')
     expect(sparkRendered).toContain('<output_contract>')
     expect(sparkRendered).toContain('<action_rules>')
+    expect(sparkRendered).toContain('id="asset-1" name="hero.png"')
+    expect(sparkRendered).not.toContain('{reference_material}')
     expect(sparkRendered).not.toMatch(bareSuchAsRe)
   })
 })
@@ -301,8 +354,8 @@ describe('MixedChatOrchestrator per-studio prompt refinement', () => {
   it('refines each Mixed generation action using its respective studio internal prompt', async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'muse-mixed-refiner-'))
     const settingsStore = new SettingsStore(tempDir)
-    await settingsStore.setCustomPrompt('prompt-refiner-image', 'CUSTOM IMAGE REFINER {{studioDetails}}')
-    await settingsStore.setCustomPrompt('prompt-refiner-segment', 'CUSTOM SEGMENT REFINER {{studioDetails}}')
+    await settingsStore.setCustomPrompt('prompt-refiner-image', 'CUSTOM IMAGE REFINER {{modelLabel}}')
+    await settingsStore.setCustomPrompt('prompt-refiner-segment', 'CUSTOM SEGMENT REFINER {{modelLabel}}')
 
     const fakeProjectManager = {
       getProjectRoot: (id: string) => (id === 'proj-1' ? tempDir : null)

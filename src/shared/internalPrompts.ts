@@ -54,19 +54,27 @@ const SHARED_REFINER_OUTPUT_CONTRACT = [
   '</output_contract>'
 ].join('\n')
 
+const SHARED_REFINER_ATTACHMENT_RULES = [
+  '<attachment_rules>',
+  '- If the user prompt references an attached asset using @filename (such as, but not limited to, referencing an exact attached filename with @), treat @filename as referring to that attached input asset, preserve clear references to the attached input(s) for the target model, and do NOT invent unattached filenames.',
+  '</attachment_rules>'
+].join('\n')
+
+const SHARED_REFINER_INPUT_BLOCK = [
+  '<input>',
+  'User prompt: {user_prompt}',
+  'Reference material: {reference_material}',
+  '</input>'
+].join('\n')
+
 export const PROMPT_REFINER_IMAGE_DEFAULT_TEMPLATE = [
   '<role>',
-  'You are an expert visual prompt engineer preparing a single final prompt for {{modelLabel}} in Image Studio.',
+  'You are an expert visual prompt engineer preparing a single final prompt for the target image model in Image Studio.',
   '</role>',
   '',
   '<objective>',
   "Transform the user's request into a vivid, self-contained image prompt tailored to the target model, preserving the user's core intent without inventing unrequested subjects, styles, or facts.",
   '</objective>',
-  '',
-  '<model_context>',
-  '{{modelDesc}}',
-  '{{studioDetails}}',
-  '</model_context>',
   '',
   '<studio_guidance>',
   'Structure the prompt across these ordered dimensions:',
@@ -76,26 +84,21 @@ export const PROMPT_REFINER_IMAGE_DEFAULT_TEMPLATE = [
   '4. Artistic medium, style, and surface detail.',
   '</studio_guidance>',
   '',
-  '<attachment_rules>',
-  '{{attachmentGuidance}}',
-  '</attachment_rules>',
+  SHARED_REFINER_ATTACHMENT_RULES,
+  '',
+  SHARED_REFINER_INPUT_BLOCK,
   '',
   SHARED_REFINER_OUTPUT_CONTRACT
 ].join('\n')
 
 export const PROMPT_REFINER_VIDEO_DEFAULT_TEMPLATE = [
   '<role>',
-  'You are an expert video prompt engineer preparing a single final prompt for {{modelLabel}} in Video Studio.',
+  'You are an expert video prompt engineer preparing a single final prompt for the target video model in Video Studio.',
   '</role>',
   '',
   '<objective>',
   "Transform the user's request into a clear, temporally coherent video prompt tailored to the target model, preserving the user's core intent without inventing unrequested subjects, styles, or facts.",
   '</objective>',
-  '',
-  '<model_context>',
-  '{{modelDesc}}',
-  '{{studioDetails}}',
-  '</model_context>',
   '',
   '<studio_guidance>',
   'Structure the prompt across these ordered dimensions:',
@@ -106,62 +109,53 @@ export const PROMPT_REFINER_VIDEO_DEFAULT_TEMPLATE = [
   '5. Synchronized audio or sound cues where appropriate.',
   '</studio_guidance>',
   '',
-  '<attachment_rules>',
-  '{{attachmentGuidance}}',
-  '</attachment_rules>',
+  SHARED_REFINER_ATTACHMENT_RULES,
+  '',
+  SHARED_REFINER_INPUT_BLOCK,
   '',
   SHARED_REFINER_OUTPUT_CONTRACT
 ].join('\n')
 
 export const PROMPT_REFINER_SEGMENT_DEFAULT_TEMPLATE = [
   '<role>',
-  'You are an expert segmentation prompt engineer preparing a single target query for {{modelLabel}} in Segment Studio.',
+  'You are an expert segmentation prompt engineer preparing a single target query for the target segment model in Segment Studio.',
   '</role>',
   '',
   '<objective>',
   "Distill the user's request into a single concise, unambiguous target-object noun phrase for object detection and segmentation, preserving the user's intent without inventing unrequested objects.",
   '</objective>',
   '',
-  '<model_context>',
-  '{{modelDesc}}',
-  '{{studioDetails}}',
-  '</model_context>',
-  '',
   '<studio_guidance>',
   '- Convert the request into a single short, concrete target object noun phrase (such as, but not limited to, an attribute-plus-object phrase).',
   '- Do NOT include conversational phrasing, full sentences, or comma-separated lists.',
   '</studio_guidance>',
   '',
-  '<attachment_rules>',
-  '{{attachmentGuidance}}',
-  '</attachment_rules>',
+  SHARED_REFINER_ATTACHMENT_RULES,
+  '',
+  SHARED_REFINER_INPUT_BLOCK,
   '',
   SHARED_REFINER_OUTPUT_CONTRACT
 ].join('\n')
 
 export const PROMPT_REFINER_VOICE_DEFAULT_TEMPLATE = [
   '<role>',
-  'You are an expert audio and voice prompt engineer preparing a single final prompt for {{modelLabel}} in Voice Studio.',
+  'You are an expert audio and voice prompt engineer preparing a single final prompt for the target voice model in Voice Studio.',
   '</role>',
   '',
   '<objective>',
-  "Transform the user's request into a clear, natural voice or audio instruction tailored to the target model, preserving the user's core intent without inventing unrequested content.",
+  "Determine the exact dialogue or spoken/voice text from the user's input, keeping it as close as possible to the user's original wording while fixing typos, grammar, or punctuation without altering meaning or adding unrequested content.",
   '</objective>',
   '',
-  '<model_context>',
-  '{{modelDesc}}',
-  '{{studioDetails}}',
-  '</model_context>',
-  '',
   '<studio_guidance>',
-  '- Produce a clear, concise, natural prompt or spoken-audio instruction.',
-  '- Isolate target spoken or audio content from delivery, language, and domain or terminology context.',
-  '- Include zero meta-commentary.',
+  '- Determine the intended dialogue or spoken/voice text directly from the user input.',
+  "- Keep the refined text as close as possible to the user's original prompt and wording.",
+  '- Fix any typos, grammar issues, or punctuation errors cleanly without changing the meaning or tone.',
+  '- Do NOT expand, embellish, rewrite, or add unrequested content, stage directions, or commentary.',
   '</studio_guidance>',
   '',
-  '<attachment_rules>',
-  '{{attachmentGuidance}}',
-  '</attachment_rules>',
+  SHARED_REFINER_ATTACHMENT_RULES,
+  '',
+  SHARED_REFINER_INPUT_BLOCK,
   '',
   SHARED_REFINER_OUTPUT_CONTRACT
 ].join('\n')
@@ -214,26 +208,18 @@ export const MIXED_SPARK_DEFAULT_TEMPLATE = [
   '',
   '<available_assets>',
   'Available project assets (you may reference their ids in inputAssetIds):',
-  '{{assetList}}',
+  '{reference_material}',
   '</available_assets>'
 ].join('\n')
 
 const REFINER_PLACEHOLDERS: InternalPromptPlaceholder[] = [
   {
-    token: '{{modelLabel}}',
-    description: 'Target model name and ID (e.g., Muse Image 2.0 (muse-image-2.0))'
+    token: '{user_prompt}',
+    description: 'The user prompt to refine for the target model'
   },
   {
-    token: '{{modelDesc}}',
-    description: 'Target model notes/description if available'
-  },
-  {
-    token: '{{studioDetails}}',
-    description: 'Dynamic run modality and parameter context (e.g., aspect ratio, duration, mode)'
-  },
-  {
-    token: '{{attachmentGuidance}}',
-    description: 'Instructions for referencing attached input assets'
+    token: '{reference_material}',
+    description: 'Attached reference assets or None when no assets are attached'
   }
 ]
 
@@ -244,7 +230,7 @@ export const BUILTIN_INTERNAL_PROMPTS: readonly InternalPromptDefinition[] = [
     description:
       'System prompt used when a reasoning model refines your prompt before sending it to an image generation or editing model.',
     modelScope: 'Reasoning / Resonant Models',
-    version: 2,
+    version: 4,
     defaultTemplate: PROMPT_REFINER_IMAGE_DEFAULT_TEMPLATE,
     placeholders: REFINER_PLACEHOLDERS
   },
@@ -254,7 +240,7 @@ export const BUILTIN_INTERNAL_PROMPTS: readonly InternalPromptDefinition[] = [
     description:
       'System prompt used when a reasoning model refines your prompt before sending it to a video generation model.',
     modelScope: 'Reasoning / Resonant Models',
-    version: 2,
+    version: 4,
     defaultTemplate: PROMPT_REFINER_VIDEO_DEFAULT_TEMPLATE,
     placeholders: REFINER_PLACEHOLDERS
   },
@@ -264,7 +250,7 @@ export const BUILTIN_INTERNAL_PROMPTS: readonly InternalPromptDefinition[] = [
     description:
       'System prompt used when a reasoning model refines your prompt into a target object phrase for segmentation.',
     modelScope: 'Reasoning / Resonant Models',
-    version: 2,
+    version: 4,
     defaultTemplate: PROMPT_REFINER_SEGMENT_DEFAULT_TEMPLATE,
     placeholders: REFINER_PLACEHOLDERS
   },
@@ -274,7 +260,7 @@ export const BUILTIN_INTERNAL_PROMPTS: readonly InternalPromptDefinition[] = [
     description:
       'System prompt used when a reasoning model refines your prompt or instruction for Voice Studio.',
     modelScope: 'Reasoning / Resonant Models',
-    version: 2,
+    version: 5,
     defaultTemplate: PROMPT_REFINER_VOICE_DEFAULT_TEMPLATE,
     placeholders: REFINER_PLACEHOLDERS
   },
@@ -284,11 +270,11 @@ export const BUILTIN_INTERNAL_PROMPTS: readonly InternalPromptDefinition[] = [
     description:
       'System prompt for Muse Spark, the creative production director in Mixed Studio that coordinates questions and multimodal generations.',
     modelScope: 'Reasoning / Resonant Models',
-    version: 2,
+    version: 3,
     defaultTemplate: MIXED_SPARK_DEFAULT_TEMPLATE,
     placeholders: [
       {
-        token: '{{assetList}}',
+        token: '{reference_material}',
         description: 'Formatted list of available project assets (ids, names, modalities)'
       }
     ]
@@ -331,15 +317,25 @@ export function substitutePromptPlaceholders(
   template: string,
   vars: Record<string, string>
 ): string {
-  return template.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_match, key: string) => {
-    if (Object.prototype.hasOwnProperty.call(vars, key)) {
-      return vars[key] ?? ''
+  return template.replace(
+    /\{\{([a-zA-Z0-9_]+)\}\}|\{([a-zA-Z0-9_]+)\}/g,
+    (_match, doubleKey?: string, singleKey?: string) => {
+      const key = doubleKey ?? singleKey ?? ''
+      if (Object.prototype.hasOwnProperty.call(vars, key)) {
+        return vars[key] ?? ''
+      }
+      if (
+        (key === 'assets' || key === 'assetList') &&
+        Object.prototype.hasOwnProperty.call(vars, 'reference_material')
+      ) {
+        return vars.reference_material ?? ''
+      }
+      if (key === 'assets' && Object.prototype.hasOwnProperty.call(vars, 'assetList')) {
+        return vars.assetList ?? ''
+      }
+      return ''
     }
-    if (key === 'assets' && Object.prototype.hasOwnProperty.call(vars, 'assetList')) {
-      return vars.assetList ?? ''
-    }
-    return ''
-  })
+  )
 }
 
 export function resolveInternalPrompt(

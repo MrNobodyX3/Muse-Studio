@@ -118,10 +118,7 @@ export function Composer() {
   )
 
   const showPromptWithReasoning =
-    activeStudio !== 'reasoning' &&
-    activeStudio !== 'voice' &&
-    activeModel?.capability !== 'reasoning' &&
-    activeModel?.studioMode !== 'voice'
+    activeStudio !== 'reasoning' && activeModel?.capability !== 'reasoning'
 
   const reasoningModels = useMemo(
     () => models.filter((m) => m.capability === 'reasoning' && m.availableInApi !== false),

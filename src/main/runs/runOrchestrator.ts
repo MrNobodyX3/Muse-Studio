@@ -322,7 +322,6 @@ export class RunOrchestrator {
       const shouldRefinePrompt =
         Boolean(normalizedRequest.promptWithReasoning?.enabled) &&
         normalizedRequest.prompt.trim().length > 0 &&
-        normalizedRequest.studioMode !== 'voice' &&
         isNonReasoningTarget(normalizedRequest.studioMode, targetModel)
 
       let effectivePrompt = normalizedRequest.prompt
@@ -336,6 +335,7 @@ export class RunOrchestrator {
           targetModelId: normalizedRequest.modelId,
           targetModel,
           request: normalizedRequest,
+          userPrompt: normalizedRequest.prompt,
           inputAssetCount: inputAssets.length,
           inputAssetNames: inputAssets.map((item) => item.asset.filename),
           customPrompts: settings?.customPrompts

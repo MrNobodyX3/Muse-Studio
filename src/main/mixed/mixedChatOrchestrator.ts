@@ -475,6 +475,7 @@ export class MixedChatOrchestrator {
             targetModelId: card.modelId,
             targetModel,
             request,
+            userPrompt: request.prompt,
             inputAssetCount: card.inputAssetIds.length,
             inputAssetNames,
             customPrompts: settings?.customPrompts
