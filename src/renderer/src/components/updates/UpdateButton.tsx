@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -246,14 +246,41 @@ export function UpdateButton() {
   const installUpdate = useAppStore((s) => s.installUpdate)
   const [menuOpen, setMenuOpen] = useState(false)
   const [notesOpen, setNotesOpen] = useState(false)
+  const [menuCoords, setMenuCoords] = useState<{ top: number; right: number } | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setMenuCoords(null)
+      return
+    }
+    const updatePosition = () => {
+      const el = containerRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      setMenuCoords({
+        top: rect.bottom + 6,
+        right: Math.max(8, window.innerWidth - rect.right)
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, { capture: true, passive: true })
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, { capture: true })
+    }
+  }, [menuOpen])
 
   useEffect(() => {
     if (!menuOpen) return
     const handlePointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setMenuOpen(false)
+      const target = e.target as Node
+      if (containerRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return
       }
+      setMenuOpen(false)
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -404,51 +431,58 @@ export function UpdateButton() {
         </button>
       </div>
 
-      {menuOpen && (
-        <div
-          role="menu"
-          className="absolute right-0 top-full mt-1.5 z-50 w-52 rounded-xl border py-1 overflow-hidden"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-strong)',
-            boxShadow: 'var(--shadow-md)'
-          }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false)
-              void installUpdate()
-            }}
-            className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left cursor-pointer transition-colors hover:opacity-90"
+      {menuOpen &&
+        menuCoords &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            className="fixed z-[65] w-52 rounded-xl border py-1 overflow-hidden"
             style={{
-              color: isError ? 'var(--status-error)' : 'var(--text-primary)'
+              top: menuCoords.top,
+              right: menuCoords.right,
+              maxWidth: 'calc(100vw - 16px)',
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-md)'
             }}
           >
-            {isError ? (
-              <RotateCw className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <ArrowDownToLine className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
-            )}
-            <span>{menuPrimaryLabel}</span>
-          </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                void installUpdate()
+              }}
+              className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left cursor-pointer transition-colors hover:opacity-90"
+              style={{
+                color: isError ? 'var(--status-error)' : 'var(--text-primary)'
+              }}
+            >
+              {isError ? (
+                <RotateCw className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ArrowDownToLine className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+              )}
+              <span>{menuPrimaryLabel}</span>
+            </button>
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false)
-              setNotesOpen(true)
-            }}
-            className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left cursor-pointer transition-colors hover:opacity-90"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <FileText className="w-3.5 h-3.5 shrink-0" />
-            <span>View Release Notes</span>
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                setNotesOpen(true)
+              }}
+              className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left cursor-pointer transition-colors hover:opacity-90"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>View Release Notes</span>
+            </button>
+          </div>,
+          document.body
+        )}
 
       {notesOpen && (
         <ReleaseNotesModal
