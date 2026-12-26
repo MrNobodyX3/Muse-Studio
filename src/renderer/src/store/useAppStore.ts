@@ -2045,11 +2045,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       chatId = created.id
     }
     try {
+      const resolvedAttachmentIds = attachmentAssetIds ?? state.attachedInputs.map((a) => a.id)
       const res = await window.muse.mixedChat.send({
         projectId: pid,
         chatId,
         text,
-        attachmentAssetIds: attachmentAssetIds ?? state.attachedInputs.map((a) => a.id),
+        ...(resolvedAttachmentIds.length > 0 ? { attachmentAssetIds: resolvedAttachmentIds } : {}),
         sparkModelId: state.selectedModelByStudio.mixed || DEFAULT_MODEL_BY_STUDIO.mixed,
         reasoningEffort: state.reasoningParams.reasoningEffort
       })

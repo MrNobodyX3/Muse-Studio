@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FileCode2, Loader2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import {
+  FileAudio,
+  FileCode,
+  FileCode2,
+  FileText,
+  FileVideo,
+  Loader2,
+  Paperclip,
+  Scan,
+  Send,
+  Sparkles,
+  Square,
+  X
+} from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../../store/useAppStore'
 import { requestFocusInternalPrompt } from '../../settings/InternalPromptsModal'
@@ -20,6 +33,30 @@ const STARTER_PROMPTS = [
   }
 ]
 
+function ChipIcon({ asset }: { asset: AssetRef }) {
+  if (asset.modality === 'image') {
+    return (
+      <img
+        src={asset.url}
+        alt={asset.filename}
+        className="w-5 h-5 rounded object-cover shrink-0"
+      />
+    )
+  }
+  switch (asset.modality) {
+    case 'video':
+      return <FileVideo className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-streaming)' }} />
+    case 'audio':
+      return <FileAudio className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-warning)' }} />
+    case 'pdf':
+      return <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-error)' }} />
+    case 'mask':
+      return <Scan className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-streaming)' }} />
+    default:
+      return <FileCode className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+  }
+}
+
 export function MixedStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
   const assets = useAppStore((s) => s.assets)
@@ -27,13 +64,17 @@ export function MixedStudio() {
   const activeMixedChatId = useAppStore((s) => s.activeMixedChatId)
   const mixedLoading = useAppStore((s) => s.mixedLoading)
   const mixedStreamingMessageId = useAppStore((s) => s.mixedStreamingMessageId)
+  const attachedInputs = useAppStore((s) => s.attachedInputs)
 
+  const attachInput = useAppStore((s) => s.attachInput)
+  const detachInput = useAppStore((s) => s.detachInput)
+  const clearAttachedInputs = useAppStore((s) => s.clearAttachedInputs)
+  const setSelectedAssetId = useAppStore((s) => s.setSelectedAssetId)
   const sendMixedMessage = useAppStore((s) => s.sendMixedMessage)
   const cancelMixedTurn = useAppStore((s) => s.cancelMixedTurn)
   const setInternalPromptsModalOpen = useAppStore((s) => s.setInternalPromptsModalOpen)
 
   const [draft, setDraft] = useState('')
-  const [attachedIds, setAttachedIds] = useState<string[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const feedEndRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -41,11 +82,10 @@ export function MixedStudio() {
   const messages = activeMixedChat?.messages ?? []
   const isStreaming = Boolean(mixedStreamingMessageId)
 
-  const attachedAssets = useMemo(() => {
-    const map = new Map<string, AssetRef>()
-    for (const a of assets) map.set(a.id, a)
-    return attachedIds.map((id) => map.get(id)).filter((a): a is AssetRef => Boolean(a))
-  }, [assets, attachedIds])
+  const attachedIdSet = useMemo(
+    () => new Set(attachedInputs.map((a) => a.id)),
+    [attachedInputs]
+  )
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -54,19 +94,21 @@ export function MixedStudio() {
   const handleSend = async (textOverride?: string) => {
     const text = (textOverride ?? draft).trim()
     if (!text || !activeProject || isStreaming) return
-    const ids = textOverride ? [] : attachedIds
+    const ids = textOverride ? [] : attachedInputs.map((a) => a.id)
     if (!textOverride) {
       setDraft('')
-      setAttachedIds([])
+      clearAttachedInputs()
       setPickerOpen(false)
     }
-    await sendMixedMessage(text, ids.length > 0 ? ids : undefined)
+    await sendMixedMessage(text, ids)
   }
 
-  const toggleAsset = (id: string) => {
-    setAttachedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    )
+  const toggleAsset = (asset: AssetRef) => {
+    if (attachedIdSet.has(asset.id)) {
+      detachInput(asset.id)
+    } else {
+      attachInput(asset)
+    }
   }
 
   return (
@@ -156,6 +198,68 @@ export function MixedStudio() {
           }}
         >
           <div className="max-w-4xl mx-auto space-y-2">
+            {/* Attached Input Chips (References & Prior Outputs) */}
+            {attachedInputs.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className="text-[10px] font-semibold uppercase tracking-wider mr-1"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Inputs ({attachedInputs.length})
+                </span>
+                {attachedInputs.map((asset) => (
+                  <div
+                    key={asset.id}
+                    onClick={() => setSelectedAssetId(asset.id)}
+                    className="flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-md border text-[11px] max-w-[240px] cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor:
+                        asset.kind === 'output' ? 'var(--accent-border)' : 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                    title={`${asset.kind}: ${asset.relativePath}`}
+                  >
+                    <ChipIcon asset={asset} />
+                    <span className="truncate font-medium">{asset.filename}</span>
+                    <span
+                      className="text-[9px] uppercase px-1 rounded shrink-0"
+                      style={{
+                        backgroundColor:
+                          asset.kind === 'output' ? 'var(--accent-soft)' : 'var(--bg-hover)',
+                        color:
+                          asset.kind === 'output' ? 'var(--accent-sky)' : 'var(--text-muted)'
+                      }}
+                    >
+                      {asset.kind === 'output' ? 'out' : 'ref'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        detachInput(asset.id)
+                      }}
+                      className="p-0.5 rounded hover:opacity-80 cursor-pointer shrink-0"
+                      style={{ color: 'var(--text-muted)' }}
+                      title="Remove input"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+                {attachedInputs.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={clearAttachedInputs}
+                    className="text-[10px] px-1.5 py-0.5 rounded cursor-pointer hover:underline"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Internal Prompt Shortcut */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -180,36 +284,6 @@ export function MixedStudio() {
                 <span>View &amp; Edit Internal Prompt</span>
               </button>
             </div>
-
-            {/* Attached Asset Chips */}
-            {attachedAssets.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {attachedAssets.map((asset) => (
-                  <span
-                    key={asset.id}
-                    className="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-md border text-[11px]"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    {asset.modality === 'image' && (
-                      <img src={asset.url} alt="" className="w-3.5 h-3.5 rounded object-cover" />
-                    )}
-                    <span className="truncate max-w-[140px]">{asset.filename}</span>
-                    <button
-                      type="button"
-                      onClick={() => toggleAsset(asset.id)}
-                      className="p-0.5 rounded cursor-pointer"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
 
             {/* Asset Picker Popover */}
             {pickerOpen && (
@@ -240,12 +314,12 @@ export function MixedStudio() {
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                     {assets.map((asset) => {
-                      const selected = attachedIds.includes(asset.id)
+                      const selected = attachedIdSet.has(asset.id)
                       return (
                         <button
                           key={asset.id}
                           type="button"
-                          onClick={() => toggleAsset(asset.id)}
+                          onClick={() => toggleAsset(asset)}
                           className="flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left text-xs cursor-pointer"
                           style={{
                             backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
@@ -285,8 +359,12 @@ export function MixedStudio() {
                 onClick={() => setPickerOpen((v) => !v)}
                 className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 style={{
-                  backgroundColor: pickerOpen ? 'var(--accent-soft)' : 'transparent',
-                  color: pickerOpen ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                  backgroundColor:
+                    pickerOpen || attachedInputs.length > 0 ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    pickerOpen || attachedInputs.length > 0
+                      ? 'var(--accent-sky)'
+                      : 'var(--text-secondary)'
                 }}
               >
                 <Paperclip className="w-4 h-4" />

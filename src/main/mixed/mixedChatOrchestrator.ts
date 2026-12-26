@@ -6,6 +6,7 @@ import type {
   MixedChatEvent,
   MixedChatMessage,
   MixedChatSession,
+  MixedChatSummary,
   MixedGenerationCard,
   ReasoningEffort,
   RunRequest,
@@ -32,7 +33,7 @@ import {
   studioModeForAction
 } from './sparkActionParser'
 
-interface ActiveTurn {
+interface GenerationTask {
   controller: AbortController
   runIds: Set<string>
 }
@@ -43,7 +44,9 @@ export class MixedChatOrchestrator {
   private readonly assetManager: AssetManager
   private readonly settingsStore?: SettingsStore
   private readonly listeners = new Set<(event: MixedChatEvent) => void>()
-  private readonly activeTurns = new Map<string, ActiveTurn>()
+  private readonly activeSparkTurns = new Map<string, AbortController>()
+  private readonly activeGenerationTasks = new Map<string, Set<GenerationTask>>()
+  private readonly saveQueues = new Map<string, Promise<unknown>>()
 
   constructor(deps: {
     store: MixedChatStore
@@ -112,20 +115,69 @@ export class MixedChatOrchestrator {
     return summary
   }
 
+  private updateSession(
+    projectId: string,
+    chatId: string,
+    mutate: (session: MixedChatSession) => void
+  ): Promise<{ session: MixedChatSession; summary: MixedChatSummary }> {
+    const prev = this.saveQueues.get(chatId) ?? Promise.resolve()
+    const next = prev.then(async () => {
+      const latest = await this.store.get(projectId, chatId)
+      mutate(latest)
+      const summary = await this.store.saveSession(latest)
+      return { session: latest, summary }
+    })
+    this.saveQueues.set(
+      chatId,
+      next.catch(() => undefined)
+    )
+    return next
+  }
+
+  private registerGenerationTask(chatId: string, task: GenerationTask): void {
+    let tasks = this.activeGenerationTasks.get(chatId)
+    if (!tasks) {
+      tasks = new Set()
+      this.activeGenerationTasks.set(chatId, tasks)
+    }
+    tasks.add(task)
+  }
+
+  private unregisterGenerationTask(chatId: string, task: GenerationTask): void {
+    const tasks = this.activeGenerationTasks.get(chatId)
+    if (!tasks) return
+    tasks.delete(task)
+    if (tasks.size === 0) {
+      this.activeGenerationTasks.delete(chatId)
+    }
+  }
+
   async delete(projectId: string, chatId: string) {
-    this.cancelTurn(chatId)
+    this.cancelAllForChat(chatId)
     return this.store.delete(projectId, chatId)
   }
 
   cancelTurn(chatId: string): boolean {
-    const active = this.activeTurns.get(chatId)
-    if (!active) return false
-    active.controller.abort()
-    for (const runId of active.runIds) {
-      this.runOrchestrator.cancelRun(runId)
-    }
-    this.activeTurns.delete(chatId)
+    const controller = this.activeSparkTurns.get(chatId)
+    if (!controller) return false
+    controller.abort()
+    this.activeSparkTurns.delete(chatId)
     return true
+  }
+
+  private cancelAllForChat(chatId: string): void {
+    this.cancelTurn(chatId)
+    const tasks = this.activeGenerationTasks.get(chatId)
+    if (tasks) {
+      for (const task of tasks) {
+        task.controller.abort()
+        for (const runId of task.runIds) {
+          this.runOrchestrator.cancelRun(runId)
+        }
+      }
+      this.activeGenerationTasks.delete(chatId)
+    }
+    this.saveQueues.delete(chatId)
   }
 
   async sendMessage(input: {
@@ -138,15 +190,10 @@ export class MixedChatOrchestrator {
   }): Promise<MixedChatSession> {
     this.cancelTurn(input.chatId)
 
-    const session = await this.store.get(input.projectId, input.chatId)
-    if (input.sparkModelId?.trim()) {
-      session.sparkModelId = input.sparkModelId.trim()
-    }
-
     const now = new Date().toISOString()
     const userMessage: MixedChatMessage = {
       id: randomUUID(),
-      chatId: session.id,
+      chatId: input.chatId,
       role: 'user',
       createdAt: now,
       text: input.text,
@@ -156,27 +203,38 @@ export class MixedChatOrchestrator {
       status: 'completed'
     }
 
-    const assistantMessage: MixedChatMessage = {
-      id: randomUUID(),
-      chatId: session.id,
-      role: 'assistant',
-      createdAt: now,
-      text: '',
-      reasoningText: '',
-      modelId: session.sparkModelId || DEFAULT_MODEL_BY_STUDIO.mixed,
-      status: 'streaming'
-    }
+    let assistantMessage!: MixedChatMessage
+    const { session, summary } = await this.updateSession(
+      input.projectId,
+      input.chatId,
+      (latest) => {
+        if (input.sparkModelId?.trim()) {
+          latest.sparkModelId = input.sparkModelId.trim()
+        }
 
-    // Auto-title on first user message
-    if (session.messages.length === 0 && session.title === 'New Mixed Chat') {
-      const cleaned = input.text.trim().replace(/\s+/g, ' ')
-      if (cleaned) {
-        session.title = cleaned.length > 48 ? `${cleaned.slice(0, 48)}…` : cleaned
+        assistantMessage = {
+          id: randomUUID(),
+          chatId: latest.id,
+          role: 'assistant',
+          createdAt: now,
+          text: '',
+          reasoningText: '',
+          modelId: latest.sparkModelId || DEFAULT_MODEL_BY_STUDIO.mixed,
+          status: 'streaming'
+        }
+
+        // Auto-title on first user message
+        if (latest.messages.length === 0 && latest.title === 'New Mixed Chat') {
+          const cleaned = input.text.trim().replace(/\s+/g, ' ')
+          if (cleaned) {
+            latest.title = cleaned.length > 48 ? `${cleaned.slice(0, 48)}…` : cleaned
+          }
+        }
+
+        latest.messages.push(userMessage, assistantMessage)
       }
-    }
+    )
 
-    session.messages.push(userMessage, assistantMessage)
-    const summary = await this.store.saveSession(session)
     this.emit({
       type: 'chat_updated',
       projectId: session.projectId,
@@ -184,17 +242,14 @@ export class MixedChatOrchestrator {
       summary
     })
 
-    const turn: ActiveTurn = {
-      controller: new AbortController(),
-      runIds: new Set()
-    }
-    this.activeTurns.set(session.id, turn)
+    const sparkController = new AbortController()
+    this.activeSparkTurns.set(session.id, sparkController)
 
     // Run async turn without blocking IPC return of updated session snapshot
     void this.runSparkTurn(
       session,
       assistantMessage,
-      turn,
+      sparkController,
       input.attachmentAssetIds ?? [],
       input.reasoningEffort
     )
@@ -217,10 +272,13 @@ export class MixedChatOrchestrator {
   private async runSparkTurn(
     session: MixedChatSession,
     assistantMessage: MixedChatMessage,
-    turn: ActiveTurn,
+    sparkController: AbortController,
     attachmentAssetIds: string[],
     reasoningEffort?: ReasoningEffort
   ): Promise<void> {
+    let pendingGenerations: MixedGenerationCard[] = []
+    let sparkCompleted = false
+
     try {
       const assets = await this.assetManager.listAssets(session.projectId).catch(() => [])
       const settings = this.settingsStore ? await this.settingsStore.get() : undefined
@@ -253,7 +311,7 @@ export class MixedChatOrchestrator {
           history: priorHistory
         },
         assets: resolvedInputs,
-        signal: turn.controller.signal,
+        signal: sparkController.signal,
         onTextDelta: (delta) => {
           assistantMessage.text = (assistantMessage.text ?? '') + delta
           this.emit({
@@ -299,6 +357,7 @@ export class MixedChatOrchestrator {
 
       if (parsed.generations.length > 0) {
         assistantMessage.generations = parsed.generations
+        pendingGenerations = parsed.generations
         for (const gen of parsed.generations) {
           this.emit({
             type: 'generation_added',
@@ -311,7 +370,13 @@ export class MixedChatOrchestrator {
         }
       }
 
-      const summary = await this.store.saveSession(session)
+      const { summary } = await this.updateSession(session.projectId, session.id, (latest) => {
+        const target = latest.messages.find((m) => m.id === assistantMessage.id)
+        if (target) {
+          Object.assign(target, assistantMessage)
+        }
+      })
+      sparkCompleted = true
       this.emit({
         type: 'turn_completed',
         projectId: session.projectId,
@@ -320,20 +385,21 @@ export class MixedChatOrchestrator {
         message: { ...assistantMessage },
         summary
       })
-
-      if (parsed.generations.length > 0 && !turn.controller.signal.aborted) {
-        await this.executeGenerationDag(session, assistantMessage, parsed.generations, turn)
-      }
     } catch (error) {
       const isCancelled =
-        turn.controller.signal.aborted ||
+        sparkController.signal.aborted ||
         (error instanceof Error && error.name === 'AbortError')
       assistantMessage.status = isCancelled ? 'cancelled' : 'failed'
       const safeMsg = redactSecrets(error instanceof Error ? error.message : String(error))
       if (!isCancelled) {
         assistantMessage.error = { code: 'INTERNAL_ERROR', message: safeMsg }
       }
-      await this.store.saveSession(session).catch(() => undefined)
+      await this.updateSession(session.projectId, session.id, (latest) => {
+        const target = latest.messages.find((m) => m.id === assistantMessage.id)
+        if (target) {
+          Object.assign(target, assistantMessage)
+        }
+      }).catch(() => undefined)
       this.emit({
         type: 'turn_error',
         projectId: session.projectId,
@@ -343,24 +409,57 @@ export class MixedChatOrchestrator {
         error: assistantMessage.error
       })
     } finally {
-      if (this.activeTurns.get(session.id) === turn) {
-        this.activeTurns.delete(session.id)
+      if (this.activeSparkTurns.get(session.id) === sparkController) {
+        this.activeSparkTurns.delete(session.id)
       }
+    }
+
+    if (sparkCompleted && pendingGenerations.length > 0 && !sparkController.signal.aborted) {
+      const genTask: GenerationTask = {
+        controller: new AbortController(),
+        runIds: new Set()
+      }
+      this.registerGenerationTask(session.id, genTask)
+      void this.runGenerationDagTask(
+        session.projectId,
+        session.id,
+        session.sparkModelId,
+        assistantMessage.id,
+        pendingGenerations,
+        genTask
+      )
+    }
+  }
+
+  private async runGenerationDagTask(
+    projectId: string,
+    chatId: string,
+    sparkModelId: string,
+    messageId: string,
+    cards: MixedGenerationCard[],
+    genTask: GenerationTask
+  ): Promise<void> {
+    try {
+      await this.executeGenerationDag(projectId, chatId, sparkModelId, messageId, cards, genTask)
+    } finally {
+      this.unregisterGenerationTask(chatId, genTask)
     }
   }
 
   private async executeGenerationDag(
-    session: MixedChatSession,
-    message: MixedChatMessage,
+    projectId: string,
+    chatId: string,
+    sparkModelId: string,
+    messageId: string,
     cards: MixedGenerationCard[],
-    turn: ActiveTurn
+    genTask: GenerationTask
   ): Promise<void> {
     const cardById = new Map(cards.map((c) => [c.id, c]))
     const pending = new Set(cards.map((c) => c.id))
     const done = new Set<string>()
     const failed = new Set<string>()
 
-    while (pending.size > 0 && !turn.controller.signal.aborted) {
+    while (pending.size > 0 && !genTask.controller.signal.aborted) {
       const ready: MixedGenerationCard[] = []
       for (const id of pending) {
         const card = cardById.get(id)
@@ -377,7 +476,7 @@ export class MixedChatOrchestrator {
           }
           pending.delete(id)
           failed.add(id)
-          await this.persistAndEmitGeneration(session, message, card)
+          await this.persistAndEmitGeneration(projectId, chatId, messageId, card)
           continue
         }
         if (deps.every((d) => done.has(d))) {
@@ -401,7 +500,14 @@ export class MixedChatOrchestrator {
             }
           }
 
-          const ok = await this.runSingleGeneration(session, message, card, turn)
+          const ok = await this.runSingleGeneration(
+            projectId,
+            chatId,
+            sparkModelId,
+            messageId,
+            card,
+            genTask
+          )
           if (ok) {
             done.add(card.id)
           } else {
@@ -413,19 +519,21 @@ export class MixedChatOrchestrator {
   }
 
   private async runSingleGeneration(
-    session: MixedChatSession,
-    message: MixedChatMessage,
+    projectId: string,
+    chatId: string,
+    sparkModelId: string,
+    messageId: string,
     card: MixedGenerationCard,
-    turn?: ActiveTurn
+    genTask?: GenerationTask
   ): Promise<boolean> {
     const runId = randomUUID()
     card.runId = runId
     card.status = 'running'
     card.startedAt = new Date().toISOString()
     card.error = undefined
-    turn?.runIds.add(runId)
+    genTask?.runIds.add(runId)
 
-    await this.persistAndEmitGeneration(session, message, card)
+    await this.persistAndEmitGeneration(projectId, chatId, messageId, card)
 
     const unsub = this.runOrchestrator.onStreamEvent((evt: RunStreamEvent) => {
       if (evt.runId !== runId) return
@@ -434,9 +542,9 @@ export class MixedChatOrchestrator {
         card.status = evt.status ?? card.status
         this.emit({
           type: 'generation_update',
-          projectId: session.projectId,
-          chatId: session.id,
-          messageId: message.id,
+          projectId,
+          chatId,
+          messageId,
           generationId: card.id,
           generation: { ...card }
         })
@@ -446,9 +554,9 @@ export class MixedChatOrchestrator {
         }
         this.emit({
           type: 'generation_update',
-          projectId: session.projectId,
-          chatId: session.id,
-          messageId: message.id,
+          projectId,
+          chatId,
+          messageId,
           generationId: card.id,
           generation: { ...card }
         })
@@ -456,7 +564,7 @@ export class MixedChatOrchestrator {
     })
 
     try {
-      const request = this.buildRunRequest(session.projectId, runId, card)
+      const request = this.buildRunRequest(projectId, runId, card)
       let refinementCostUsd = 0
       if (request.prompt.trim().length > 0) {
         const targetStudio = studioModeForAction(card.action)
@@ -464,7 +572,7 @@ export class MixedChatOrchestrator {
         if (isNonReasoningTarget(targetStudio, targetModel)) {
           const settings = this.settingsStore ? await this.settingsStore.get() : undefined
           const projectAssets = await this.assetManager
-            .listAssets(session.projectId)
+            .listAssets(projectId)
             .catch(() => [])
           const inputAssetNames = card.inputAssetIds
             .map((id) => projectAssets.find((a) => a.id === id)?.filename)
@@ -481,12 +589,12 @@ export class MixedChatOrchestrator {
             customPrompts: settings?.customPrompts
           })
 
-          const reasoningModelId = session.sparkModelId?.trim() || DEFAULT_MODEL_BY_STUDIO.mixed
+          const reasoningModelId = sparkModelId?.trim() || DEFAULT_MODEL_BY_STUDIO.mixed
           const reasoningResult = await runReasoning(this.runOrchestrator.httpClient, {
             modelId: reasoningModelId,
             prompt: request.prompt,
             params: { systemPrompt },
-            signal: turn?.controller.signal
+            signal: genTask?.controller.signal
           })
 
           const cleanedPrompt = sanitizeRefinedPrompt(reasoningResult.text)
@@ -507,7 +615,7 @@ export class MixedChatOrchestrator {
       card.error = record.error
       card.progress = record.status === 'completed' ? 100 : card.progress
       card.completedAt = new Date().toISOString()
-      await this.persistAndEmitGeneration(session, message, card)
+      await this.persistAndEmitGeneration(projectId, chatId, messageId, card)
       return record.status === 'completed'
     } catch (error) {
       card.status = 'failed'
@@ -516,11 +624,11 @@ export class MixedChatOrchestrator {
         message: redactSecrets(error instanceof Error ? error.message : String(error))
       }
       card.completedAt = new Date().toISOString()
-      await this.persistAndEmitGeneration(session, message, card)
+      await this.persistAndEmitGeneration(projectId, chatId, messageId, card)
       return false
     } finally {
       unsub()
-      turn?.runIds.delete(runId)
+      genTask?.runIds.delete(runId)
     }
   }
 
@@ -561,16 +669,24 @@ export class MixedChatOrchestrator {
   }
 
   private async persistAndEmitGeneration(
-    session: MixedChatSession,
-    message: MixedChatMessage,
+    projectId: string,
+    chatId: string,
+    messageId: string,
     card: MixedGenerationCard
   ): Promise<void> {
-    await this.store.saveSession(session).catch(() => undefined)
+    await this.updateSession(projectId, chatId, (latest) => {
+      const msg = latest.messages.find((m) => m.id === messageId)
+      if (!msg?.generations) return
+      const idx = msg.generations.findIndex((g) => g.id === card.id)
+      if (idx >= 0) {
+        msg.generations[idx] = { ...card }
+      }
+    }).catch(() => undefined)
     this.emit({
       type: 'generation_update',
-      projectId: session.projectId,
-      chatId: session.id,
-      messageId: message.id,
+      projectId,
+      chatId,
+      messageId,
       generationId: card.id,
       generation: { ...card }
     })
@@ -584,22 +700,24 @@ export class MixedChatOrchestrator {
     sparkModelId?: string
     reasoningEffort?: ReasoningEffort
   }): Promise<MixedChatSession> {
-    const session = await this.store.get(input.projectId, input.chatId)
-    const target = session.messages.find((m) => m.id === input.messageId)
-    if (!target) {
-      throw new Error(`Message not found: ${input.messageId}`)
-    }
-    target.questionAnswers = input.answers
-    target.questionsAnswered = true
-    await this.store.saveSession(session)
+    let summaryLines: string[] = []
+    await this.updateSession(input.projectId, input.chatId, (latest) => {
+      const target = latest.messages.find((m) => m.id === input.messageId)
+      if (!target) {
+        throw new Error(`Message not found: ${input.messageId}`)
+      }
+      target.questionAnswers = input.answers
+      target.questionsAnswered = true
 
-    const summaryLines: string[] = []
-    for (const q of target.questions ?? []) {
-      const val = input.answers[q.id]
-      if (val === undefined) continue
-      const formatted = Array.isArray(val) ? val.join(', ') : val
-      summaryLines.push(`- ${q.prompt}: ${formatted}`)
-    }
+      summaryLines = []
+      for (const q of target.questions ?? []) {
+        const val = input.answers[q.id]
+        if (val === undefined) continue
+        const formatted = Array.isArray(val) ? val.join(', ') : val
+        summaryLines.push(`- ${q.prompt}: ${formatted}`)
+      }
+    })
+
     const answerText =
       summaryLines.length > 0
         ? `My answers:\n${summaryLines.join('\n')}`
@@ -627,7 +745,21 @@ export class MixedChatOrchestrator {
       throw new Error(`Generation not found: ${input.generationId}`)
     }
 
-    void this.runSingleGeneration(session, target, card)
+    const genTask: GenerationTask = {
+      controller: new AbortController(),
+      runIds: new Set()
+    }
+    this.registerGenerationTask(session.id, genTask)
+    void this.runSingleGeneration(
+      session.projectId,
+      session.id,
+      session.sparkModelId,
+      target.id,
+      card,
+      genTask
+    ).finally(() => {
+      this.unregisterGenerationTask(session.id, genTask)
+    })
     return session
   }
 }

@@ -441,8 +441,10 @@ describe('MixedChatOrchestrator per-studio prompt refinement', () => {
       await (
         orchestrator as unknown as {
           runSingleGeneration: (
-            s: typeof session,
-            m: typeof message,
+            projectId: string,
+            chatId: string,
+            sparkModelId: string,
+            messageId: string,
             c: {
               id: string
               studioMode: typeof studioMode
@@ -455,7 +457,7 @@ describe('MixedChatOrchestrator per-studio prompt refinement', () => {
             }
           ) => Promise<boolean>
         }
-      ).runSingleGeneration(session, message, {
+      ).runSingleGeneration(session.projectId, session.id, session.sparkModelId, message.id, {
         id,
         studioMode,
         action,

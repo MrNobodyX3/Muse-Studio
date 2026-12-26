@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   AudioLines,
+  Check,
   Clapperboard,
   ExternalLink,
   Image as ImageIcon,
@@ -29,12 +30,19 @@ const MODALITY_META = {
 
 export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
   const assets = useAppStore((s) => s.assets)
+  const attachedInputs = useAppStore((s) => s.attachedInputs)
   const attachInput = useAppStore((s) => s.attachInput)
+  const detachInput = useAppStore((s) => s.detachInput)
   const revealAsset = useAppStore((s) => s.revealAsset)
   const retryMixedGeneration = useAppStore((s) => s.retryMixedGeneration)
   const startVideoExtend = useAppStore((s) => s.startVideoExtend)
 
   const [lightboxAsset, setLightboxAsset] = useState<AssetRef | null>(null)
+
+  const attachedIdSet = useMemo(
+    () => new Set(attachedInputs.map((a) => a.id)),
+    [attachedInputs]
+  )
 
   const outputAssets = useMemo(() => {
     const map = new Map<string, AssetRef>()
@@ -197,13 +205,15 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
         {/* Rendered Outputs */}
         {outputAssets.length > 0 && (
           <div className={outputAssets.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'space-y-2'}>
-            {outputAssets.map((asset) => (
+            {outputAssets.map((asset) => {
+              const isAttached = attachedIdSet.has(asset.id)
+              return (
               <div
                 key={asset.id}
                 className="rounded-lg border overflow-hidden"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)'
+                  borderColor: isAttached ? 'var(--accent-border)' : 'var(--border-subtle)'
                 }}
               >
                 {asset.modality === 'image' && (
@@ -253,16 +263,29 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => attachInput(asset)}
+                      onClick={() => (isAttached ? detachInput(asset.id) : attachInput(asset))}
+                      title={
+                        isAttached
+                          ? 'Currently attached as input (click to remove)'
+                          : 'Attach as input for next message'
+                      }
                       className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium border cursor-pointer"
-                      style={{
-                        backgroundColor: 'var(--accent-soft)',
-                        borderColor: 'var(--accent-border)',
-                        color: 'var(--accent-sky)'
-                      }}
+                      style={
+                        isAttached
+                          ? {
+                              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                              borderColor: 'var(--status-success)',
+                              color: 'var(--status-success)'
+                            }
+                          : {
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--accent-sky)'
+                            }
+                      }
                     >
-                      <Plus className="w-3 h-3" />
-                      Use as Input
+                      {isAttached ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                      {isAttached ? 'Using as Input' : 'Use as Input'}
                     </button>
                     {asset.modality === 'video' && (
                       <button
@@ -295,7 +318,8 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
                   </div>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -323,18 +347,35 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
                 {lightboxAsset.filename}
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    attachInput(lightboxAsset)
-                    setLightboxAsset(null)
-                  }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium text-white cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent-primary)' }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Use as Input
-                </button>
+                {(() => {
+                  const isLightboxAttached = attachedIdSet.has(lightboxAsset.id)
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isLightboxAttached) {
+                          detachInput(lightboxAsset.id)
+                        } else {
+                          attachInput(lightboxAsset)
+                          setLightboxAsset(null)
+                        }
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium text-white cursor-pointer"
+                      style={{
+                        backgroundColor: isLightboxAttached
+                          ? 'var(--status-success)'
+                          : 'var(--accent-primary)'
+                      }}
+                    >
+                      {isLightboxAttached ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5" />
+                      )}
+                      {isLightboxAttached ? 'Using as Input' : 'Use as Input'}
+                    </button>
+                  )
+                })()}
                 <button
                   type="button"
                   onClick={() => setLightboxAsset(null)}
