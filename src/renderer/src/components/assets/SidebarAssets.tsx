@@ -103,6 +103,7 @@ export function SidebarAssets() {
 
   const [refsExpanded, setRefsExpanded] = useState(true)
   const [outputsExpanded, setOutputsExpanded] = useState(true)
+  const [collapsedOutputFolders, setCollapsedOutputFolders] = useState<Record<string, boolean>>({})
   const [dragActive, setDragActive] = useState(false)
   const [modalityFilter, setModalityFilter] = useState<'all' | Modality>('all')
 
@@ -233,6 +234,14 @@ export function SidebarAssets() {
     }
     return map
   }, [allSubfolders, outputs])
+
+  useEffect(() => {
+    setCollapsedOutputFolders({})
+  }, [activeProject?.id])
+
+  const toggleOutputFolder = (folder: string) => {
+    setCollapsedOutputFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))
+  }
 
   const handleCreateProject = async () => {
     const trimmed = newProjectName.trim()
@@ -1058,34 +1067,64 @@ export function SidebarAssets() {
                   {allSubfolders.map((folder) => {
                     const items = outputsBySubfolder.get(folder) ?? []
                     const isActive = activeSubfolder === folder
+                    const isCollapsed = Boolean(collapsedOutputFolders[folder])
+                    const isExpanded = !isCollapsed
                     return (
                       <div key={folder} className="space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setActiveSubfolder(folder)}
-                          className="w-full flex items-center justify-between px-2 py-1 rounded-md text-xs cursor-pointer transition-colors"
+                        <div
+                          className="w-full flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors"
                           style={{
                             backgroundColor: isActive ? 'var(--accent-soft)' : 'transparent',
                             color: isActive ? 'var(--accent-sky)' : 'var(--text-secondary)'
                           }}
                         >
-                          <span className="flex items-center gap-1.5 truncate">
-                            {isActive ? (
-                              <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                            ) : (
-                              <Folder className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span className="truncate font-medium">{folder}</span>
-                          </span>
-                          <span
-                            className="text-[10px] tabular-nums"
+                          <button
+                            type="button"
+                            onClick={() => toggleOutputFolder(folder)}
+                            aria-label={isExpanded ? `Collapse ${folder}` : `Expand ${folder}`}
+                            aria-expanded={isExpanded}
+                            title={isExpanded ? `Collapse ${folder}` : `Expand ${folder}`}
+                            className="p-0.5 rounded hover:opacity-80 cursor-pointer shrink-0"
                             style={{ color: isActive ? 'var(--accent-sky)' : 'var(--text-muted)' }}
                           >
-                            {items.length}
-                          </span>
-                        </button>
+                            {isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isActive) {
+                                toggleOutputFolder(folder)
+                              } else {
+                                setActiveSubfolder(folder)
+                                if (isCollapsed) {
+                                  setCollapsedOutputFolders((prev) => ({ ...prev, [folder]: false }))
+                                }
+                              }
+                            }}
+                            className="flex-1 flex items-center justify-between min-w-0 pl-1 pr-0.5 text-left cursor-pointer"
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              {isActive ? (
+                                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Folder className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span className="truncate font-medium">{folder}</span>
+                            </span>
+                            <span
+                              className="text-[10px] tabular-nums ml-2 shrink-0"
+                              style={{ color: isActive ? 'var(--accent-sky)' : 'var(--text-muted)' }}
+                            >
+                              {items.length}
+                            </span>
+                          </button>
+                        </div>
 
-                        {items.length > 0 && (
+                        {isExpanded && items.length > 0 && (
                           <div
                             className="pl-2 ml-3 border-l space-y-0.5"
                             style={{ borderColor: 'var(--border-subtle)' }}
