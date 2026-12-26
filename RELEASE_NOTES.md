@@ -1,15 +1,16 @@
-In **1.1.1**, I've opened up Muse Studio's internal prompts so they're no longer hidden away—you can now inspect, customize, and save the exact reasoning-model instructions used for **Image**, **Video**, **Segment**, **Voice**, and **Mixed Studio** directly from the app. Each media type has its own dedicated prompt with clear, plain-text guidance and inline highlighting for `{user_prompt}` and `{reference_material}`, and your custom edits are stored safely on their own so future updates never overwrite them (while uncustomized prompts stay up to date automatically, with an easy reset whenever you want to return to the latest default).
+**1.1.2** focuses on everyday polish across the studios, sidebar, and update menu—keeping every studio feed anchored to the latest delivery, keeping Mixed Studio attachments and background generations reliable, and adding collapsible output folders and a visual README.
 
 ## Downloads (Windows)
 
-- **`Muse.Studio.Setup.1.1.1.exe`** *(Recommended)* — Full Windows installer with Start Menu/Desktop shortcuts and a clean uninstaller. Works seamlessly with the in-app **Update** button.
-- **`Muse.Studio.1.1.1.exe`** — Portable version. No installation required; just download and run from any folder.
-- `Muse.Studio.Setup.1.1.1.exe.blockmap` and `latest.yml` are internal metadata files used for automatic updates — no need to download them manually.
+- **`Muse.Studio.Setup.1.1.2.exe`** *(Recommended)* — Full Windows installer with Start Menu/Desktop shortcuts and a clean uninstaller. Works seamlessly with the in-app **Update** button.
+- **`Muse.Studio.1.1.2.exe`** — Portable version. No installation required; just download and run from any folder.
+- `Muse.Studio.Setup.1.1.2.exe.blockmap` and `latest.yml` are internal metadata files used for automatic updates — no need to download them manually.
 
-## What's New in 1.1.1
+## What's New in 1.1.2
 
-- **Customizable Per-Studio Internal Prompts**: View, edit, and save the internal system prompts used by reasoning/resonant models independently per modality (**Image**, **Video**, **Segment**, **Voice**, and **Mixed Studio**).
-- **Safe Versioned Defaults & Reset**: Custom prompts are stored separately in user settings so future app updates never overwrite your edits, while uncustomized prompts automatically receive the latest built-in defaults. Includes an easy **Reset to Default** flow with a confirmation warning before discarding custom prompts.
-- **Transparent Prompt Skeletons & Parameter Highlighting**: All modality and attachment rules are exposed directly as plain, editable text with inline caret-aligned highlighting for `{user_prompt}` and `{reference_material}`.
-- **Mixed Studio Per-Modality Routing**: Mixed Studio (`mixed-spark`) is editable exclusively in the Mixed tab, and generation cards triggered by Mixed Studio (`image_*`, `video_*`, `segment`, `voice_transcribe`) automatically route through their respective modality's internal prompt.
-- **Voice Studio Prompt Cleanup**: Enabled **Prompt with reasoning model** for Voice Studio to determine spoken/dialogue text while staying as close as possible to your original wording and fixing typos, grammar, and punctuation.
+- **Always-Latest Studio Feed Scrolling**: Added a shared auto-scroll hook so **Image**, **Video**, **Segment**, **Voice**, **Reasoning**, and **Mixed Studio** feeds stay scrolled to the latest delivery at the bottom while respecting manual scroll-up.
+- **Mixed Studio Attachment & Background Generation Fixes**: Fixed input attachment display in Mixed Studio and kept background generations running reliably across state updates.
+- **Collapsible Sidebar Output Folders**: Added expand/collapse toggles for output subfolders in the project sidebar so large projects stay tidy.
+- **Top Bar Update Dropdown Fix**: Rendered the update button dropdown in a portal with dynamic positioning so it is no longer clipped by the top bar.
+- **IPC, Path & Store Hardening**: Restricted `file:` IPC senders to the app's own `index.html`, validated `chatId` format and safe project paths for Mixed Chat storage, improved monthly usage offset calculation, and guarded async run/usage/realtime store updates against stale project switches.
+- **Documentation**: Added a [README](README.md) with studio screenshots.

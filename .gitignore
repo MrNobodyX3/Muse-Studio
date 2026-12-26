@@ -14,3 +14,4 @@ meta-api-key.meta.json
 *.bin
 secrets/
 *.tsbuildinfo
+.agents/
