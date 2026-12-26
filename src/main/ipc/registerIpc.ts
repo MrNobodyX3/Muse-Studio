@@ -1,5 +1,6 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { ZodError, type z } from 'zod'
+import { buildInternalPromptViewModels } from '@shared/internalPrompts'
 import { IPC_CHANNELS, IPC_EVENTS } from '@shared/ipcChannels'
 import {
   AppSettingsPatchSchema,
@@ -25,6 +26,8 @@ import {
   ProjectsRemoveRecentInputSchema,
   ProjectsRevealFolderInputSchema,
   ProjectsSetWorkspaceFolderInputSchema,
+  PromptsResetInputSchema,
+  PromptsSetCustomInputSchema,
   RealtimeSendRequestSchema,
   RealtimeStartRequestSchema,
   RealtimeStopRequestSchema,
@@ -448,6 +451,26 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
   })
 
   // -------------------------------------------------------------------------
+  // Internal Prompts
+  // -------------------------------------------------------------------------
+  handle(IPC_CHANNELS.PROMPTS_LIST, async () => {
+    const settings = await settingsStore.get()
+    return buildInternalPromptViewModels(settings.customPrompts)
+  })
+
+  handle(IPC_CHANNELS.PROMPTS_SET_CUSTOM, async (raw) => {
+    const input = parseInput(PromptsSetCustomInputSchema, raw)
+    const updated = await settingsStore.setCustomPrompt(input.id, input.content, input.baseVersion)
+    return buildInternalPromptViewModels(updated.customPrompts)
+  })
+
+  handle(IPC_CHANNELS.PROMPTS_RESET, async (raw) => {
+    const input = parseInput(PromptsResetInputSchema, raw)
+    const updated = await settingsStore.resetCustomPrompt(input.id)
+    return buildInternalPromptViewModels(updated.customPrompts)
+  })
+
+  // -------------------------------------------------------------------------
   // Updates
   // -------------------------------------------------------------------------
   handle(IPC_CHANNELS.UPDATES_GET_STATUS, () => updateManager.getStatus())
@@ -460,7 +483,8 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
   const mixedChatOrchestrator = new MixedChatOrchestrator({
     store: mixedChatStore,
     runOrchestrator,
-    assetManager
+    assetManager,
+    settingsStore
   })
 
   // -------------------------------------------------------------------------

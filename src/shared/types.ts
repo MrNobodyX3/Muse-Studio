@@ -614,6 +614,12 @@ export interface SegmentationOutputPayload {
 // App Settings
 // ---------------------------------------------------------------------------
 
+export interface CustomPromptEntry {
+  content: string
+  updatedAt: string
+  baseVersion?: number
+}
+
 export interface AppSettings {
   theme: ThemeMode
   workspaceRootPath: string | null
@@ -623,6 +629,7 @@ export interface AppSettings {
   defaultReasoningEffort: ReasoningEffort
   sidebarCollapsed: boolean
   inspectorCollapsed: boolean
+  customPrompts?: Record<string, CustomPromptEntry>
 }
 
 export interface AppSettingsPatch {
@@ -633,6 +640,7 @@ export interface AppSettingsPatch {
   defaultReasoningEffort?: ReasoningEffort
   sidebarCollapsed?: boolean
   inspectorCollapsed?: boolean
+  customPrompts?: Record<string, CustomPromptEntry | null>
 }
 
 // ---------------------------------------------------------------------------

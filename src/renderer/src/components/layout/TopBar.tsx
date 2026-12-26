@@ -2,6 +2,7 @@ import {
   AudioLines,
   Brain,
   Clapperboard,
+  FileCode2,
   Image as ImageIcon,
   KeyRound,
   Moon,
@@ -37,6 +38,10 @@ export function TopBar() {
   const setActiveStudio = useAppStore((s) => s.setActiveStudio)
   const keyStatus = useAppStore((s) => s.keyStatus)
   const setApiKeyModalOpen = useAppStore((s) => s.setApiKeyModalOpen)
+  const setInternalPromptsModalOpen = useAppStore((s) => s.setInternalPromptsModalOpen)
+  const internalPrompts = useAppStore((s) => s.internalPrompts)
+  const hasCustomizedPrompt = internalPrompts.some((p) => p.isCustomized)
+  const hasNewerPromptDefault = internalPrompts.some((p) => p.hasNewerDefault)
   const theme = useAppStore((s) => s.theme)
   const toggleTheme = useAppStore((s) => s.toggleTheme)
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
@@ -123,10 +128,40 @@ export function TopBar() {
         })}
       </nav>
 
-      {/* Right: Usage Pill + Update Button + API Key Status + Theme Toggle + Inspector Toggle */}
+      {/* Right: Usage Pill + Update Button + Prompts + API Key Status + Theme Toggle + Inspector Toggle */}
       <div className="flex items-center gap-2 shrink-0">
         <UsagePill />
         <UpdateButton />
+
+        <button
+          type="button"
+          onClick={() => setInternalPromptsModalOpen(true)}
+          className="relative flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: hasNewerPromptDefault
+              ? 'rgba(245, 158, 11, 0.45)'
+              : hasCustomizedPrompt
+                ? 'var(--accent-border)'
+                : 'var(--border-subtle)',
+            color: 'var(--text-primary)'
+          }}
+          title="View or customize internal prompts for reasoning models"
+          aria-label="Internal Prompts"
+        >
+          <FileCode2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+          <span className="hidden lg:inline">Prompts</span>
+          {(hasCustomizedPrompt || hasNewerPromptDefault) && (
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: hasNewerPromptDefault
+                  ? 'var(--status-warning)'
+                  : 'var(--accent-sky)'
+              }}
+            />
+          )}
+        </button>
 
         <button
           type="button"

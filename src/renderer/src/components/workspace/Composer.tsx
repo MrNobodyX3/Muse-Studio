@@ -3,6 +3,7 @@ import {
   ArrowRight,
   FileAudio,
   FileCode,
+  FileCode2,
   FileText,
   FileVideo,
   Folder,
@@ -15,11 +16,13 @@ import {
   Square,
   X
 } from 'lucide-react'
+import { getPromptRefinerIdForStudio } from '@shared/internalPrompts'
 import { DEFAULT_SUBFOLDER_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
 import type { AssetRef } from '@shared/types'
 import { estimatePreRunCost } from '../../../../shared/costEstimate'
 import { useAppStore } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
+import { requestFocusInternalPrompt } from '../settings/InternalPromptsModal'
 
 const PLACEHOLDER_BY_STUDIO = {
   reasoning: 'Ask Muse, analyze attached references/outputs, or write code... (Ctrl+Enter to run)',
@@ -88,6 +91,7 @@ export function Composer() {
   const cancelActiveRun = useAppStore((s) => s.cancelActiveRun)
   const setSelectedAssetId = useAppStore((s) => s.setSelectedAssetId)
   const setUsageDrawerOpen = useAppStore((s) => s.setUsageDrawerOpen)
+  const setInternalPromptsModalOpen = useAppStore((s) => s.setInternalPromptsModalOpen)
 
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
@@ -568,7 +572,7 @@ export function Composer() {
               backgroundColor: 'var(--bg-elevated)'
             }}
           >
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <label
                 className="flex items-center gap-2 text-xs font-medium cursor-pointer select-none"
                 style={{ color: 'var(--text-secondary)' }}
@@ -588,6 +592,23 @@ export function Composer() {
                 label="Prompt with reasoning model"
                 text="First sends your prompt and attached inputs to the selected reasoning model to craft a clean, model-tailored prompt before running the target media model."
               />
+              <button
+                type="button"
+                onClick={() => {
+                  requestFocusInternalPrompt(getPromptRefinerIdForStudio(activeStudio))
+                  setInternalPromptsModalOpen(true)
+                }}
+                className="ml-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors hover:opacity-90 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--bg-input)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--accent-sky)'
+                }}
+                title="View or customize the Prompt Refiner internal prompt"
+              >
+                <FileCode2 className="w-3 h-3 shrink-0" />
+                <span>View &amp; Edit Internal Prompt</span>
+              </button>
             </div>
 
             {promptWithReasoningEnabled && (

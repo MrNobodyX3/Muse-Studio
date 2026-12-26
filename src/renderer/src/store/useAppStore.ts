@@ -6,6 +6,7 @@ import {
   clampRunRequestParamsForModel,
   getBuiltinModel
 } from '@shared/modelCatalog'
+import type { InternalPromptId, InternalPromptInfo } from '@shared/internalPrompts'
 import type {
   ApiKeyStatus,
   ApiStatusInfo,
@@ -92,9 +93,15 @@ export interface AppStoreState {
   sidebarCollapsed: boolean
   inspectorCollapsed: boolean
   apiKeyModalOpen: boolean
+  internalPromptsModalOpen: boolean
   usageDrawerOpen: boolean
   projectSwitcherOpen: boolean
   feedLayout: FeedLayout
+
+  // Internal Prompts (Reasoning / Resonant models)
+  internalPrompts: InternalPromptInfo[]
+  isLoadingInternalPrompts: boolean
+  isSavingInternalPrompt: boolean
 
   // Workspace & Projects
   workspaceRootPath: string | null
@@ -176,9 +183,19 @@ export interface AppStoreState {
   setSidebarCollapsed: (collapsed: boolean) => Promise<void>
   setInspectorCollapsed: (collapsed: boolean) => Promise<void>
   setApiKeyModalOpen: (open: boolean) => void
+  setInternalPromptsModalOpen: (open: boolean) => void
   setUsageDrawerOpen: (open: boolean) => void
   setProjectSwitcherOpen: (open: boolean) => void
   setFeedLayout: (layout: FeedLayout) => void
+
+  // Actions: Internal Prompts
+  refreshInternalPrompts: () => Promise<void>
+  saveCustomInternalPrompt: (
+    id: InternalPromptId,
+    content: string,
+    baseVersion?: number
+  ) => Promise<boolean>
+  resetInternalPrompt: (id: InternalPromptId) => Promise<boolean>
 
   // Actions: Auth (write-only)
   refreshKeyStatus: () => Promise<void>
@@ -421,9 +438,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   sidebarCollapsed: false,
   inspectorCollapsed: false,
   apiKeyModalOpen: false,
+  internalPromptsModalOpen: false,
   usageDrawerOpen: false,
   projectSwitcherOpen: false,
   feedLayout: loadInitialFeedLayout(),
+
+  internalPrompts: [],
+  isLoadingInternalPrompts: false,
+  isSavingInternalPrompt: false,
 
   workspaceRootPath: null,
   workspaceExists: false,
@@ -540,14 +562,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return
       }
 
-      const [settingsRes, keyRes, recentRes, workspaceRes, modelsRes, updateRes] = await Promise.all([
-        window.muse.settings.get(),
-        window.muse.auth.getKeyStatus(),
-        window.muse.projects.listRecent(),
-        window.muse.projects.getWorkspace(),
-        window.muse.models.list(),
-        window.muse.updates.getStatus()
-      ])
+      const [settingsRes, keyRes, recentRes, workspaceRes, modelsRes, updateRes, promptsRes] =
+        await Promise.all([
+          window.muse.settings.get(),
+          window.muse.auth.getKeyStatus(),
+          window.muse.projects.listRecent(),
+          window.muse.projects.getWorkspace(),
+          window.muse.models.list(),
+          window.muse.updates.getStatus(),
+          window.muse.prompts.list()
+        ])
 
       let nextTheme: ThemeMode = 'dark'
       let sidebarCollapsed = false
@@ -598,6 +622,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         workspaceProjects: workspaceState?.projects ?? [],
         models: loadedModels,
         updateStatus: updateRes.ok ? updateRes.data : prev.updateStatus,
+        internalPrompts: promptsRes.ok ? promptsRes.data : prev.internalPrompts,
         selectedModelByStudio: sanitizedModels
       }))
 
@@ -739,6 +764,62 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ apiKeyModalOpen: open })
     if (!open) {
       set({ connectionTest: null })
+    }
+  },
+
+  setInternalPromptsModalOpen: (open) => {
+    set({ internalPromptsModalOpen: open })
+    if (open) {
+      void get().refreshInternalPrompts()
+    }
+  },
+
+  refreshInternalPrompts: async () => {
+    if (!window.muse) return
+    set({ isLoadingInternalPrompts: true })
+    try {
+      const res = await window.muse.prompts.list()
+      if (res.ok) {
+        set({ internalPrompts: res.data })
+      } else {
+        get().pushToast('error', res.error.message || 'Failed to load internal prompts.')
+      }
+    } finally {
+      set({ isLoadingInternalPrompts: false })
+    }
+  },
+
+  saveCustomInternalPrompt: async (id, content, baseVersion) => {
+    if (!window.muse) return false
+    set({ isSavingInternalPrompt: true })
+    try {
+      const res = await window.muse.prompts.setCustom({ id, content, baseVersion })
+      if (!res.ok) {
+        get().pushToast('error', res.error.message || 'Failed to save custom prompt.')
+        return false
+      }
+      set({ internalPrompts: res.data })
+      get().pushToast('success', 'Custom prompt saved. It will be preserved across updates.')
+      return true
+    } finally {
+      set({ isSavingInternalPrompt: false })
+    }
+  },
+
+  resetInternalPrompt: async (id) => {
+    if (!window.muse) return false
+    set({ isSavingInternalPrompt: true })
+    try {
+      const res = await window.muse.prompts.reset({ id })
+      if (!res.ok) {
+        get().pushToast('error', res.error.message || 'Failed to reset prompt.')
+        return false
+      }
+      set({ internalPrompts: res.data })
+      get().pushToast('info', 'Prompt reset to the latest built-in default.')
+      return true
+    } finally {
+      set({ isSavingInternalPrompt: false })
     }
   },
 

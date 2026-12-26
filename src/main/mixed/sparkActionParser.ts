@@ -1,7 +1,9 @@
+import { selectPromptTemplate, substitutePromptPlaceholders } from '@shared/internalPrompts'
 import { MuseActionsBlockSchema } from '@shared/ipcSchemas'
 import { DEFAULT_MODEL_BY_STUDIO } from '@shared/modelCatalog'
 import type {
   AssetRef,
+  CustomPromptEntry,
   MixedGenerationAction,
   MixedGenerationCard,
   MixedInteractiveQuestion
@@ -16,7 +18,7 @@ export interface ParsedSparkResponse {
 
 const ACTION_FENCE_REGEX = /```muse-actions\s*([\s\S]*?)```/gi
 
-function studioModeForAction(
+export function studioModeForAction(
   action: MixedGenerationAction
 ): 'image' | 'video' | 'voice' | 'segment' {
   switch (action) {
@@ -41,6 +43,7 @@ function defaultModelForAction(action: MixedGenerationAction): string {
 export function buildMixedSparkSystemPrompt(options: {
   customSystemPrompt?: string
   assets?: AssetRef[]
+  customPrompts?: Record<string, CustomPromptEntry>
 }): string {
   const assetList =
     options.assets && options.assets.length > 0
@@ -50,59 +53,21 @@ export function buildMixedSparkSystemPrompt(options: {
           .join('\n')
       : '(no assets in project yet)'
 
-  const lines = [
-    'You are Muse Spark, a creative production director inside Muse Studio.',
-    'You help users brainstorm, plan, and execute multimodal creative workflows (images, image edits, videos, video extensions, voice transcription, and segmentation).',
-    'Converse naturally in clear, concise markdown.',
-    '',
-    'When you want to ask the user structured interactive questions (clickable options, multi-select, or free text) OR trigger one or more media generations, append a single fenced JSON block using the tag ```muse-actions:',
-    '',
-    '```muse-actions',
-    '{',
-    '  "questions": [',
-    '    {',
-    '      "id": "style",',
-    '      "prompt": "Which visual style should we aim for?",',
-    '      "kind": "single_select",',
-    '      "options": [',
-    '        { "id": "cinematic", "label": "Cinematic", "description": "Moody filmic lighting" },',
-    '        { "id": "editorial", "label": "Editorial", "description": "Clean studio look" }',
-    '      ],',
-    '      "allowCustomReply": true',
-    '    }',
-    '  ],',
-    '  "generations": [',
-    '    {',
-    '      "id": "shot-1",',
-    '      "action": "image_generate",',
-    '      "prompt": "Detailed image prompt...",',
-    '      "params": { "aspectRatio": "16:9" }',
-    '    },',
-    '    {',
-    '      "id": "shot-1-video",',
-    '      "action": "video_generate",',
-    '      "prompt": "Animate the hero shot...",',
-    '      "dependsOn": ["shot-1"],',
-    '      "params": { "durationSeconds": 6, "aspectRatio": "16:9" }',
-    '    }',
-    '  ]',
-    '}',
-    '```',
-    '',
-    'Valid generation actions: image_generate, image_edit, video_generate, video_extend, voice_transcribe, segment.',
-    '- Generations without dependsOn run in parallel.',
-    '- Generations with dependsOn wait for the listed generation IDs to finish and automatically receive their output assets as inputAssetIds.',
-    '- Only emit a ```muse-actions block when you actually need to ask structured questions or execute generations.',
-    '',
-    'Available project assets (you may reference their ids in inputAssetIds):',
-    assetList
-  ]
+  const { template } = selectPromptTemplate('mixed-spark', options.customPrompts)
+  let rendered = substitutePromptPlaceholders(template, {
+    assetList,
+    assets: assetList
+  })
 
-  if (options.customSystemPrompt?.trim()) {
-    lines.unshift(options.customSystemPrompt.trim(), '')
+  if (!template.includes('{{assetList}}') && !template.includes('{{assets}}')) {
+    rendered = `${rendered.trimEnd()}\n\nAvailable project assets (you may reference their ids in inputAssetIds):\n${assetList}`
   }
 
-  return lines.join('\n')
+  if (options.customSystemPrompt?.trim()) {
+    return `${options.customSystemPrompt.trim()}\n\n${rendered}`
+  }
+
+  return rendered
 }
 
 export function stripMuseActionBlocks(rawText: string): string {

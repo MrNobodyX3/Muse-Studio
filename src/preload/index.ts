@@ -95,6 +95,11 @@ const api: MuseApi = {
     get: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
     update: (patch) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch)
   },
+  prompts: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.PROMPTS_LIST),
+    setCustom: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROMPTS_SET_CUSTOM, input),
+    reset: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROMPTS_RESET, input)
+  },
   updates: {
     getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_GET_STATUS),
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_CHECK),

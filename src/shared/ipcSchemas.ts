@@ -632,6 +632,30 @@ export const RealtimeStopRequestSchema = z.object({
 // Settings Schemas
 // ---------------------------------------------------------------------------
 
+export const CustomPromptEntrySchema = z.object({
+  content: z.string().trim().min(1, 'Prompt content cannot be empty').max(64_000),
+  updatedAt: z.string(),
+  baseVersion: z.number().int().positive().optional()
+})
+
+export const InternalPromptIdSchema = z.enum([
+  'prompt-refiner-image',
+  'prompt-refiner-video',
+  'prompt-refiner-segment',
+  'prompt-refiner-voice',
+  'mixed-spark'
+])
+
+export const PromptsSetCustomInputSchema = z.object({
+  id: InternalPromptIdSchema,
+  content: z.string().trim().min(1, 'Prompt content cannot be empty').max(64_000),
+  baseVersion: z.number().int().positive().optional()
+})
+
+export const PromptsResetInputSchema = z.object({
+  id: InternalPromptIdSchema
+})
+
 export const AppSettingsSchema = z.object({
   theme: ThemeModeSchema,
   workspaceRootPath: z.string().nullable().default(null),
@@ -640,7 +664,8 @@ export const AppSettingsSchema = z.object({
   defaultModelId: z.string().min(1),
   defaultReasoningEffort: ReasoningEffortSchema,
   sidebarCollapsed: z.boolean(),
-  inspectorCollapsed: z.boolean()
+  inspectorCollapsed: z.boolean(),
+  customPrompts: z.record(z.string().min(1), CustomPromptEntrySchema).optional()
 })
 
 export const AppSettingsPatchSchema = z.object({
@@ -650,7 +675,8 @@ export const AppSettingsPatchSchema = z.object({
   defaultModelId: z.string().trim().min(1).max(128).optional(),
   defaultReasoningEffort: ReasoningEffortSchema.optional(),
   sidebarCollapsed: z.boolean().optional(),
-  inspectorCollapsed: z.boolean().optional()
+  inspectorCollapsed: z.boolean().optional(),
+  customPrompts: z.record(z.string().min(1), CustomPromptEntrySchema.nullable()).optional()
 })
 
 // ---------------------------------------------------------------------------

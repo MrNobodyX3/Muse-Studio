@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { useAppStore } from './store/useAppStore'
 import { TopBar } from './components/layout/TopBar'
 import { ApiKeyModal } from './components/auth/ApiKeyModal'
+import { InternalPromptsModal } from './components/settings/InternalPromptsModal'
 import { UsageDrawer } from './components/usage/UsageDrawer'
 import { SidebarAssets } from './components/assets/SidebarAssets'
 import { Composer } from './components/workspace/Composer'
@@ -249,6 +250,7 @@ export function App() {
 
       {/* Overlays */}
       <ApiKeyModal />
+      <InternalPromptsModal />
       <UsageDrawer />
       <ToastContainer />
     </div>

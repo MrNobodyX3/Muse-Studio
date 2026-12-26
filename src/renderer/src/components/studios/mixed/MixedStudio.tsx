@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import { FileCode2, Loader2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../../store/useAppStore'
+import { requestFocusInternalPrompt } from '../../settings/InternalPromptsModal'
 import { MixedMessageBubble } from './MixedMessageBubble'
 
 const STARTER_PROMPTS = [
@@ -29,6 +30,7 @@ export function MixedStudio() {
 
   const sendMixedMessage = useAppStore((s) => s.sendMixedMessage)
   const cancelMixedTurn = useAppStore((s) => s.cancelMixedTurn)
+  const setInternalPromptsModalOpen = useAppStore((s) => s.setInternalPromptsModalOpen)
 
   const [draft, setDraft] = useState('')
   const [attachedIds, setAttachedIds] = useState<string[]>([])
@@ -154,6 +156,31 @@ export function MixedStudio() {
           }}
         >
           <div className="max-w-4xl mx-auto space-y-2">
+            {/* Internal Prompt Shortcut */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <Sparkles className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+                <span>Muse Spark</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  requestFocusInternalPrompt('mixed-spark')
+                  setInternalPromptsModalOpen(true)
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors hover:opacity-90 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--bg-input)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--accent-sky)'
+                }}
+                title="View or customize the Muse Spark internal prompt"
+              >
+                <FileCode2 className="w-3 h-3 shrink-0" />
+                <span>View &amp; Edit Internal Prompt</span>
+              </button>
+            </div>
+
             {/* Attached Asset Chips */}
             {attachedAssets.length > 0 && (
               <div className="flex flex-wrap gap-1.5">

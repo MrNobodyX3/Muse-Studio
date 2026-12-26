@@ -1,10 +1,15 @@
-import type { ModelInfo, RunRequest, StudioMode } from '@shared/types'
+import {
+  getPromptRefinerIdForStudio,
+  selectPromptTemplate,
+  substitutePromptPlaceholders
+} from '@shared/internalPrompts'
+import type { CustomPromptEntry, ModelInfo, RunRequest, StudioMode } from '@shared/types'
 
 export function isNonReasoningTarget(studioMode: StudioMode, targetModel?: ModelInfo): boolean {
   return studioMode !== 'reasoning' && targetModel?.capability !== 'reasoning'
 }
 
-function buildStudioGuidance(
+function buildStudioDetails(
   studioMode: StudioMode,
   request: RunRequest,
   inputAssetCount: number
@@ -20,15 +25,7 @@ function buildStudioGuidance(
       ]
         .filter(Boolean)
         .join(', ')
-      return [
-        `Target modality: ${mode}${details ? ` (${details})` : ''}.`,
-        'Write a vivid, concrete visual prompt specifying subject, composition, framing, camera angle/lens, lighting, color palette, mood, and artistic medium/style.',
-        inputAssetCount > 0
-          ? 'Reference the attached image(s) clearly, specifying what to preserve and what to change.'
-          : null
-      ]
-        .filter(Boolean)
-        .join(' ')
+      return `Target modality: ${mode}${details ? ` (${details})` : ''}.`
     }
     case 'video': {
       const details = [
@@ -38,10 +35,7 @@ function buildStudioGuidance(
       ]
         .filter(Boolean)
         .join(', ')
-      return [
-        `Target modality: video generation${details ? ` (${details})` : ''}.`,
-        'Describe temporal progression and motion over time, camera movement (e.g., dolly, pan, tracking, static), scene environment, lighting, atmosphere, and synchronized audio/sound cues where appropriate.'
-      ].join(' ')
+      return `Target modality: video generation${details ? ` (${details})` : ''}.`
     }
     case 'voice': {
       const details = [
@@ -50,17 +44,10 @@ function buildStudioGuidance(
       ]
         .filter(Boolean)
         .join(', ')
-      return [
-        `Target modality: voice/audio${details ? ` (${details})` : ''}.`,
-        'Produce a clear, concise, natural prompt or spoken-audio instruction with relevant domain/terminology context and zero meta-commentary.'
-      ].join(' ')
+      return `Target modality: voice/audio${details ? ` (${details})` : ''}.`
     }
-    case 'segment': {
-      return [
-        'Target modality: object detection & segmentation (SAM 3.1).',
-        'Convert the user request into a single short, concrete target object noun phrase (e.g., "yellow school bus" or "red sports car") — no conversational phrasing or comma-separated lists.'
-      ].join(' ')
-    }
+    case 'segment':
+      return 'Target modality: object detection & segmentation (SAM 3.1).'
     default:
       return 'Refine the user request into a clear, effective prompt for the target model.'
   }
@@ -73,41 +60,67 @@ export interface PromptRefinementSystemPromptOptions {
   request: RunRequest
   inputAssetCount: number
   inputAssetNames?: string[]
+  customPrompts?: Record<string, CustomPromptEntry>
 }
 
 export function buildPromptRefinementSystemPrompt(
   options: PromptRefinementSystemPromptOptions
 ): string {
-  const { studioMode, targetModelId, targetModel, request, inputAssetCount, inputAssetNames } =
-    options
+  const {
+    studioMode,
+    targetModelId,
+    targetModel,
+    request,
+    inputAssetCount,
+    inputAssetNames,
+    customPrompts
+  } = options
   const modelLabel = targetModel ? `${targetModel.name} (${targetModelId})` : targetModelId
   const modelDesc = targetModel?.description ? `Model notes: ${targetModel.description}` : ''
-  const studioGuidance = buildStudioGuidance(studioMode, request, inputAssetCount)
+  const studioDetails = buildStudioDetails(studioMode, request, inputAssetCount)
   const attachmentGuidance =
     inputAssetCount > 0 || (inputAssetNames && inputAssetNames.length > 0)
       ? [
           inputAssetNames && inputAssetNames.length > 0
             ? `Attached input assets: ${inputAssetNames.join(', ')}.`
             : null,
-          'If the user prompt references an attached asset using @filename (e.g. @dog.png), treat @filename as referring to that attached input asset, preserve clear references to the attached input(s) for the target model, and do NOT invent unattached filenames.'
+          'If the user prompt references an attached asset using @filename (such as, but not limited to, referencing an exact attached filename with @), treat @filename as referring to that attached input asset, preserve clear references to the attached input(s) for the target model, and do NOT invent unattached filenames.'
         ]
           .filter(Boolean)
           .join(' ')
       : ''
 
-  return [
-    `You are an expert prompt engineer preparing a single final prompt for ${modelLabel} in the ${studioMode} studio.`,
+  const promptId = getPromptRefinerIdForStudio(studioMode)
+  const { template, isCustomized } = selectPromptTemplate(promptId, customPrompts)
+  let rendered = substitutePromptPlaceholders(template, {
+    modelLabel,
+    studioMode,
     modelDesc,
-    studioGuidance,
-    attachmentGuidance,
-    'STRICT OUTPUT RULES:',
-    '- Output ONLY the final refined prompt text itself.',
-    '- Do NOT include any preamble, greeting, explanation, commentary, or labels (such as "Here is your prompt:", "Refined prompt:", or "Prompt:").',
-    '- Do NOT wrap the output in markdown code fences (```) or surrounding quotation marks ("..." or \'...\').',
-    '- Your entire response will be passed verbatim as the input prompt to the target model.'
-  ]
-    .filter(Boolean)
-    .join('\n')
+    studioDetails,
+    studioGuidance: studioDetails,
+    attachmentGuidance
+  })
+
+  if (!isCustomized) {
+    rendered = rendered
+      .split('\n')
+      .filter((line) => line.trim().length > 0)
+      .join('\n')
+  }
+
+  if (
+    studioDetails &&
+    !template.includes('{{studioDetails}}') &&
+    !template.includes('{{studioGuidance}}')
+  ) {
+    rendered = `${rendered.trimEnd()}\n\n${studioDetails}`
+  }
+
+  if (attachmentGuidance && !template.includes('{{attachmentGuidance}}')) {
+    rendered = `${rendered.trimEnd()}\n\n${attachmentGuidance}`
+  }
+
+  return rendered
 }
 
 const LEAD_IN_PREFIX_RE =

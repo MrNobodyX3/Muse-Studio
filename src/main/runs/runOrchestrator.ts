@@ -34,6 +34,7 @@ import {
 } from './promptRefiner'
 import { redactSecrets } from '../security/redact'
 import { type SecretVault, SecretVaultError } from '../security/secretVault'
+import type { SettingsStore } from '../storage/settingsStore'
 import { BudgetLimitExceededError, type UsageLedger } from '../storage/usageLedger'
 import type { AssetManager } from '../workspace/assetManager'
 import type { ProjectManager } from '../workspace/projectManager'
@@ -43,6 +44,7 @@ export interface RunOrchestratorDependencies {
   projectManager: ProjectManager
   assetManager: AssetManager
   usageLedger: UsageLedger
+  settingsStore?: SettingsStore
   baseUrl?: string
   wsBaseUrl?: string
 }
@@ -64,6 +66,7 @@ export class RunOrchestrator {
   private readonly projectManager: ProjectManager
   private readonly assetManager: AssetManager
   private readonly usageLedger: UsageLedger
+  private readonly settingsStore?: SettingsStore
   private readonly listeners = new Set<(event: RunStreamEvent) => void>()
   private readonly activeControllers = new Map<string, AbortController>()
   private readonly runsByProject = new Map<string, Map<string, RunRecord>>()
@@ -77,6 +80,7 @@ export class RunOrchestrator {
     this.projectManager = deps.projectManager
     this.assetManager = deps.assetManager
     this.usageLedger = deps.usageLedger
+    this.settingsStore = deps.settingsStore
     this.httpClient = new MetaHttpClient({
       baseUrl: deps.baseUrl,
       secretProvider: deps.secretVault,
@@ -326,13 +330,15 @@ export class RunOrchestrator {
       if (shouldRefinePrompt) {
         const reasoningModelId =
           normalizedRequest.promptWithReasoning?.modelId?.trim() || DEFAULT_MODEL_BY_STUDIO.reasoning
+        const settings = this.settingsStore ? await this.settingsStore.get() : undefined
         const systemPrompt = buildPromptRefinementSystemPrompt({
           studioMode: normalizedRequest.studioMode,
           targetModelId: normalizedRequest.modelId,
           targetModel,
           request: normalizedRequest,
           inputAssetCount: inputAssets.length,
-          inputAssetNames: inputAssets.map((item) => item.asset.filename)
+          inputAssetNames: inputAssets.map((item) => item.asset.filename),
+          customPrompts: settings?.customPrompts
         })
 
         const reasoningResult = await runReasoning(this.httpClient, {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { DEFAULT_MODEL_BY_STUDIO } from '@shared/modelCatalog'
+import { DEFAULT_MODEL_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
 import type {
   ChatMessageInput,
   ImageParams,
@@ -16,11 +16,21 @@ import type {
 } from '@shared/types'
 import { runReasoning } from '../api/reasoningApi'
 import { calculateCostUsd } from '../pricing/costCalculator'
+import {
+  buildPromptRefinementSystemPrompt,
+  isNonReasoningTarget,
+  sanitizeRefinedPrompt
+} from '../runs/promptRefiner'
 import type { RunOrchestrator } from '../runs/runOrchestrator'
 import { redactSecrets } from '../security/redact'
+import type { SettingsStore } from '../storage/settingsStore'
 import type { AssetManager } from '../workspace/assetManager'
 import { MixedChatStore } from './mixedChatStore'
-import { buildMixedSparkSystemPrompt, parseSparkActions } from './sparkActionParser'
+import {
+  buildMixedSparkSystemPrompt,
+  parseSparkActions,
+  studioModeForAction
+} from './sparkActionParser'
 
 interface ActiveTurn {
   controller: AbortController
@@ -31,6 +41,7 @@ export class MixedChatOrchestrator {
   private readonly store: MixedChatStore
   private readonly runOrchestrator: RunOrchestrator
   private readonly assetManager: AssetManager
+  private readonly settingsStore?: SettingsStore
   private readonly listeners = new Set<(event: MixedChatEvent) => void>()
   private readonly activeTurns = new Map<string, ActiveTurn>()
 
@@ -38,10 +49,12 @@ export class MixedChatOrchestrator {
     store: MixedChatStore
     runOrchestrator: RunOrchestrator
     assetManager: AssetManager
+    settingsStore?: SettingsStore
   }) {
     this.store = deps.store
     this.runOrchestrator = deps.runOrchestrator
     this.assetManager = deps.assetManager
+    this.settingsStore = deps.settingsStore
   }
 
   onEvent(listener: (event: MixedChatEvent) => void): () => void {
@@ -210,9 +223,11 @@ export class MixedChatOrchestrator {
   ): Promise<void> {
     try {
       const assets = await this.assetManager.listAssets(session.projectId).catch(() => [])
+      const settings = this.settingsStore ? await this.settingsStore.get() : undefined
       const systemPrompt = buildMixedSparkSystemPrompt({
         customSystemPrompt: session.systemPrompt,
-        assets
+        assets,
+        customPrompts: settings?.customPrompts
       })
 
       const history = this.buildHistory(session, assistantMessage.id)
@@ -442,10 +457,52 @@ export class MixedChatOrchestrator {
 
     try {
       const request = this.buildRunRequest(session.projectId, runId, card)
+      let refinementCostUsd = 0
+      if (request.prompt.trim().length > 0) {
+        const targetStudio = studioModeForAction(card.action)
+        const targetModel = getBuiltinModel(card.modelId)
+        if (isNonReasoningTarget(targetStudio, targetModel)) {
+          const settings = this.settingsStore ? await this.settingsStore.get() : undefined
+          const projectAssets = await this.assetManager
+            .listAssets(session.projectId)
+            .catch(() => [])
+          const inputAssetNames = card.inputAssetIds
+            .map((id) => projectAssets.find((a) => a.id === id)?.filename)
+            .filter((name): name is string => Boolean(name))
+
+          const systemPrompt = buildPromptRefinementSystemPrompt({
+            studioMode: targetStudio,
+            targetModelId: card.modelId,
+            targetModel,
+            request,
+            inputAssetCount: card.inputAssetIds.length,
+            inputAssetNames,
+            customPrompts: settings?.customPrompts
+          })
+
+          const reasoningModelId = session.sparkModelId?.trim() || DEFAULT_MODEL_BY_STUDIO.mixed
+          const reasoningResult = await runReasoning(this.runOrchestrator.httpClient, {
+            modelId: reasoningModelId,
+            prompt: request.prompt,
+            params: { systemPrompt },
+            signal: turn?.controller.signal
+          })
+
+          const cleanedPrompt = sanitizeRefinedPrompt(reasoningResult.text)
+          if (cleanedPrompt) {
+            request.prompt = cleanedPrompt
+          }
+          refinementCostUsd = calculateCostUsd(reasoningModelId, reasoningResult.usage)
+        }
+      }
+
       const record = await this.runOrchestrator.executeRun(request)
       card.status = record.status
       card.outputAssetIds = [...record.outputAssetIds]
-      card.costUsd = record.costUsd
+      card.costUsd =
+        record.costUsd !== undefined || refinementCostUsd > 0
+          ? (record.costUsd ?? 0) + refinementCostUsd
+          : undefined
       card.error = record.error
       card.progress = record.status === 'completed' ? 100 : card.progress
       card.completedAt = new Date().toISOString()

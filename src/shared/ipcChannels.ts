@@ -1,3 +1,4 @@
+import type { InternalPromptId, InternalPromptInfo } from './internalPrompts'
 import type {
   ApiKeyStatus,
   ApiStatusInfo,
@@ -88,6 +89,11 @@ export const IPC_CHANNELS = {
   // Settings
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
+
+  // Internal Prompts
+  PROMPTS_LIST: 'prompts:list',
+  PROMPTS_SET_CUSTOM: 'prompts:setCustom',
+  PROMPTS_RESET: 'prompts:reset',
 
   // Updates
   UPDATES_GET_STATUS: 'updates:getStatus',
@@ -207,6 +213,15 @@ export interface MuseApi {
   settings: {
     get(): Promise<IpcResult<AppSettings>>
     update(patch: AppSettingsPatch): Promise<IpcResult<AppSettings>>
+  }
+  prompts: {
+    list(): Promise<IpcResult<InternalPromptInfo[]>>
+    setCustom(input: {
+      id: InternalPromptId
+      content: string
+      baseVersion?: number
+    }): Promise<IpcResult<InternalPromptInfo[]>>
+    reset(input: { id: InternalPromptId }): Promise<IpcResult<InternalPromptInfo[]>>
   }
   updates: {
     getStatus(): Promise<IpcResult<UpdateStatus>>

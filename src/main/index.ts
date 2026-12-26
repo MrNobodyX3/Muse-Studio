@@ -182,7 +182,8 @@ async function bootstrap(): Promise<void> {
     secretVault,
     projectManager,
     assetManager,
-    usageLedger
+    usageLedger,
+    settingsStore
   })
   orchestratorRef = runOrchestrator
 
