@@ -72,4 +72,18 @@ describe('redactObject', () => {
     expect(result.list[0].access_token).toBe('[REDACTED]')
     expect(result.list[0].label).toBe('ok')
   })
+
+  it('handles circular references and Error instances safely', () => {
+    const circular: Record<string, unknown> = { label: 'root' }
+    circular.self = circular
+    circular.err = new Error('boom with LLM_secret9999')
+
+    const result = redactObject(circular)
+    expect(result.label).toBe('root')
+    expect(result.self).toBe('[Circular]')
+    expect(result.err).toEqual({
+      name: 'Error',
+      message: 'boom with [REDACTED_KEY]'
+    })
+  })
 })

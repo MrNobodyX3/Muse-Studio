@@ -161,4 +161,43 @@ describe('reasoningApi attachment payloads', () => {
       'input_text'
     ])
   })
+
+  it('uses max_completion_tokens instead of max_tokens and detects audio/mpeg as mp3', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'muse-reason-opts-'))
+    tempDirs.push(dir)
+    const mp3Path = join(dir, 'clip.mp3')
+    await writeFile(mp3Path, Buffer.from('mp3bytes'))
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'chat-2',
+          choices: [{ message: { content: 'done' } }],
+          usage: { prompt_tokens: 4, completion_tokens: 2 }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    await runChatCompletionsStream(client, {
+      modelId: 'muse-wonder-1.0',
+      prompt: 'Transcribe',
+      params: { maxTokens: 256 },
+      assets: [{ asset: makeAsset('1', 'audio', 'clip.mp3', 'audio/mpeg'), absolutePath: mp3Path }]
+    })
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as {
+      max_completion_tokens?: number
+      max_tokens?: number
+      messages: Array<{ content: Array<{ input_audio?: { format?: string } }> }>
+    }
+    expect(body.max_completion_tokens).toBe(256)
+    expect(body.max_tokens).toBeUndefined()
+    expect(body.messages[0].content[0].input_audio?.format).toBe('mp3')
+  })
 })

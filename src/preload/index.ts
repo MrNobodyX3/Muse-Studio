@@ -116,6 +116,7 @@ const api: MuseApi = {
     answer: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_ANSWER, input),
     retryGeneration: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_RETRY_GEN, input),
     cancel: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_CANCEL, input),
+    appendVoiceTurn: (input) => ipcRenderer.invoke(IPC_CHANNELS.MIXED_CHAT_APPEND_VOICE_TURN, input),
     onEvent: (listener) => subscribe(IPC_EVENTS.MIXED_CHAT_EVENT, listener)
   }
 }

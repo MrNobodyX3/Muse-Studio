@@ -14,6 +14,7 @@ import {
   AssetsProjectInputSchema,
   AuthReplaceKeyInputSchema,
   MixedChatAnswerInputSchema,
+  MixedChatAppendVoiceTurnInputSchema,
   MixedChatCancelInputSchema,
   MixedChatCreateInputSchema,
   MixedChatDeleteInputSchema,
@@ -547,7 +548,12 @@ export function registerIpc(deps: RegisterIpcDeps): () => void {
 
   handle(IPC_CHANNELS.MIXED_CHAT_CANCEL, (raw) => {
     const { chatId } = parseInput(MixedChatCancelInputSchema, raw)
-    return mixedChatOrchestrator.cancelTurn(chatId)
+    return mixedChatOrchestrator.cancelTurn(chatId, true)
+  })
+
+  handle(IPC_CHANNELS.MIXED_CHAT_APPEND_VOICE_TURN, (raw) => {
+    const input = parseInput(MixedChatAppendVoiceTurnInputSchema, raw)
+    return mixedChatOrchestrator.appendVoiceTurn(input)
   })
 
   // -------------------------------------------------------------------------

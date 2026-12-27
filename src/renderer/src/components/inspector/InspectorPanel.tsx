@@ -538,8 +538,19 @@ export function InspectorPanel() {
                   label="Aspect Ratio"
                   tooltip="Target framing proportion for the generated image."
                 />
-                <div className="grid grid-cols-5 gap-1">
-                  {(iCaps?.aspectRatios ?? ['1:1', '16:9', '9:16', '3:2', '2:3']).map((ratio) => {
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    iCaps?.aspectRatios ?? [
+                      '1:1',
+                      '16:9',
+                      '9:16',
+                      '4:3',
+                      '3:4',
+                      '21:9',
+                      '3:2',
+                      '2:3'
+                    ]
+                  ).map((ratio) => {
                     const active = (imageParams.aspectRatio ?? '1:1') === ratio
                     return (
                       <button
@@ -730,7 +741,16 @@ export function InspectorPanel() {
                   tooltip="Video frame orientation (16:9 widescreen, 9:16 vertical, or 1:1 square)."
                 />
                 <div className="grid grid-cols-3 gap-1.5">
-                  {(vCaps?.aspectRatios ?? ['16:9', '9:16', '1:1']).map((ratio) => {
+                  {(
+                    vCaps?.aspectRatios ?? [
+                      '16:9',
+                      '9:16',
+                      '1:1',
+                      '4:3',
+                      '3:4',
+                      '21:9'
+                    ]
+                  ).map((ratio) => {
                     const active = (videoParams.aspectRatio ?? '16:9') === ratio
                     return (
                       <button
@@ -767,9 +787,9 @@ export function InspectorPanel() {
                     color: 'var(--text-primary)'
                   }}
                 >
-                  {(vCaps?.resolutions ?? ['720p', '480p']).map((res) => (
+                  {(vCaps?.resolutions ?? ['720p']).map((res) => (
                     <option key={res} value={res}>
-                      {res === '720p' ? '720p (Native Audio)' : res === '480p' ? '480p (Fast Preview)' : res}
+                      {res === '720p' ? '720p (Native Audio)' : res}
                     </option>
                   ))}
                 </select>

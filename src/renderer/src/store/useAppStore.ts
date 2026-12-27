@@ -35,15 +35,39 @@ import type {
   VoiceParams,
   WorkspaceProjectItem
 } from '@shared/types'
+import { mergeRealtimeTranscript, type RealtimeTranscriptLine } from '@shared/realtimeTranscript'
 
-export interface RealtimeTranscriptLine {
-  id: string
-  sessionId: string
-  runId: string
-  text: string
-  speaker?: string
-  isFinal: boolean
-  timestamp: string
+export type { RealtimeTranscriptLine }
+
+export type RealtimeAudioChunkListener = (chunk: {
+  audioBase64: string
+  mimeType?: string
+  sessionId?: string
+}) => void
+
+export type RealtimeInterruptedListener = (info: { sessionId?: string }) => void
+
+const realtimeAudioListeners = new Set<RealtimeAudioChunkListener>()
+const realtimeInterruptedListeners = new Set<RealtimeInterruptedListener>()
+
+/**
+ * Subscribe to incoming `realtime_audio` chunks from the active run stream.
+ */
+export function subscribeRealtimeAudio(listener: RealtimeAudioChunkListener): () => void {
+  realtimeAudioListeners.add(listener)
+  return () => {
+    realtimeAudioListeners.delete(listener)
+  }
+}
+
+/**
+ * Subscribe to barge-in (`realtime_interrupted`) events from the active run stream.
+ */
+export function subscribeRealtimeInterrupted(listener: RealtimeInterruptedListener): () => void {
+  realtimeInterruptedListeners.add(listener)
+  return () => {
+    realtimeInterruptedListeners.delete(listener)
+  }
 }
 
 export function resolveOutputName(template: string, iteration: number): string {
@@ -92,6 +116,7 @@ export interface AppStoreState {
   theme: ThemeMode
   sidebarCollapsed: boolean
   inspectorCollapsed: boolean
+  hideMixedRealtimeVoiceWarning: boolean
   apiKeyModalOpen: boolean
   internalPromptsModalOpen: boolean
   usageDrawerOpen: boolean
@@ -152,6 +177,7 @@ export interface AppStoreState {
   isRunning: boolean
   realtimeSessionId: string | null
   realtimeState: 'idle' | 'connecting' | 'connected' | 'stopping' | 'error'
+  realtimeError: string | null
   realtimeTranscript: RealtimeTranscriptLine[]
 
   // Usage & Cost Ledger
@@ -182,6 +208,7 @@ export interface AppStoreState {
   toggleTheme: () => Promise<void>
   setSidebarCollapsed: (collapsed: boolean) => Promise<void>
   setInspectorCollapsed: (collapsed: boolean) => Promise<void>
+  setHideMixedRealtimeVoiceWarning: (hide: boolean) => Promise<void>
   setApiKeyModalOpen: (open: boolean) => void
   setInternalPromptsModalOpen: (open: boolean) => void
   setUsageDrawerOpen: (open: boolean) => void
@@ -258,7 +285,14 @@ export interface AppStoreState {
   executeRun: (overrides?: Partial<RunRequest>) => Promise<RunRecord | null>
   cancelActiveRun: (runId?: string) => Promise<void>
   cancelRun: (runId: string) => Promise<void>
-  startRealtime: (mode: 'realtime_asr' | 'realtime_voice') => Promise<boolean>
+  startRealtime: (
+    mode: 'realtime_asr' | 'realtime_voice',
+    options?: {
+      mixedChatId?: string
+      instructions?: string
+      sampleRate?: number
+    }
+  ) => Promise<boolean>
   sendRealtimeChunk: (input: {
     type: 'audio_chunk' | 'text' | 'commit' | 'config'
     audioBase64?: string
@@ -296,6 +330,12 @@ export interface AppStoreState {
   ) => Promise<void>
   retryMixedGeneration: (messageId: string, generationId: string) => Promise<void>
   cancelMixedTurn: () => Promise<void>
+  appendMixedVoiceTurn: (input: {
+    chatId: string
+    role: 'user' | 'assistant'
+    text: string
+    modelId?: string
+  }) => Promise<MixedChatSession | null>
   handleMixedChatEvent: (event: MixedChatEvent) => void
 
   // Actions: Video Extend helper
@@ -412,6 +452,7 @@ function projectScopedReset() {
     activeRefinedPrompt: null as string | null,
     realtimeSessionId: null as string | null,
     realtimeState: 'idle' as const,
+    realtimeError: null as string | null,
     realtimeTranscript: [] as RealtimeTranscriptLine[],
     mixedChats: [] as MixedChatSummary[],
     activeMixedChat: null as MixedChatSession | null,
@@ -438,6 +479,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   theme: 'dark',
   sidebarCollapsed: false,
   inspectorCollapsed: false,
+  hideMixedRealtimeVoiceWarning: false,
   apiKeyModalOpen: false,
   internalPromptsModalOpen: false,
   usageDrawerOpen: false,
@@ -515,6 +557,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   isRunning: false,
   realtimeSessionId: null,
   realtimeState: 'idle',
+  realtimeError: null,
   realtimeTranscript: [],
 
   usageSummary: createEmptyUsageSummary(),
@@ -531,6 +574,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   updateStatus: null,
 
   pushToast: (kind, message) => {
+    const existing = get().toasts.some((t) => t.kind === kind && t.message === message)
+    if (existing) return
     const id = makeId('toast')
     const toast: StudioToast = {
       id,
@@ -577,6 +622,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       let nextTheme: ThemeMode = 'dark'
       let sidebarCollapsed = false
       let inspectorCollapsed = false
+      let hideMixedRealtimeVoiceWarning = false
       let activeProjectId: string | null = null
       let defaultModelId = DEFAULT_MODEL_BY_STUDIO.reasoning
 
@@ -585,6 +631,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         nextTheme = s.theme
         sidebarCollapsed = s.sidebarCollapsed
         inspectorCollapsed = s.inspectorCollapsed
+        hideMixedRealtimeVoiceWarning = Boolean(s.hideMixedRealtimeVoiceWarning)
         activeProjectId = s.activeProjectId
         defaultModelId = s.defaultModelId || defaultModelId
         set((prev) => ({
@@ -616,6 +663,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         theme: nextTheme,
         sidebarCollapsed,
         inspectorCollapsed,
+        hideMixedRealtimeVoiceWarning,
         keyStatus: keyRes.ok ? keyRes.data : prev.keyStatus,
         recentProjects,
         workspaceRootPath: workspaceState?.workspaceRootPath ?? null,
@@ -758,6 +806,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ inspectorCollapsed: collapsed })
     if (window.muse) {
       await window.muse.settings.update({ inspectorCollapsed: collapsed })
+    }
+  },
+
+  setHideMixedRealtimeVoiceWarning: async (hide) => {
+    set({ hideMixedRealtimeVoiceWarning: hide })
+    if (window.muse) {
+      await window.muse.settings.update({ hideMixedRealtimeVoiceWarning: hide })
     }
   },
 
@@ -1510,7 +1565,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       overrides?.promptWithReasoning !== undefined
         ? overrides.promptWithReasoning
         : isPromptRefinable && state.promptWithReasoningEnabled
-          ? { enabled: true, modelId: reasoningModelId }
+          ? {
+              enabled: true,
+              modelId: reasoningModelId,
+              ...(state.reasoningParams.reasoningEffort
+                ? { reasoningEffort: state.reasoningParams.reasoningEffort }
+                : {})
+            }
           : undefined
 
     const usedTemplateOutputName =
@@ -1621,7 +1682,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  startRealtime: async (mode) => {
+  startRealtime: async (mode, options) => {
     const state = get()
     const project = state.activeProject
     if (!project) {
@@ -1640,7 +1701,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ? 'muse-realtime-voice-1.0'
         : state.selectedModelByStudio.voice || 'muse-voice-transcribe-1.0'
 
-    set({ realtimeState: 'connecting' })
+    set({ realtimeState: 'connecting', realtimeError: null })
     let res: Awaited<ReturnType<typeof window.muse.runs.realtimeStart>>
     try {
       res = await window.muse.runs.realtimeStart({
@@ -1653,11 +1714,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           state.subfolderManuallyOverridden && state.activeSubfolder
             ? state.activeSubfolder
             : DEFAULT_SUBFOLDER_BY_STUDIO.voice,
-        sampleRate: state.voiceParams.sampleRate
+        sampleRate: options?.sampleRate ?? state.voiceParams.sampleRate,
+        ...(options?.mixedChatId ? { mixedChatId: options.mixedChatId } : {}),
+        ...(options?.instructions ? { instructions: options.instructions } : {})
       })
     } catch (err) {
-      set({ realtimeState: 'error' })
       const message = err instanceof Error ? err.message : 'Failed to start realtime session.'
+      set({ realtimeState: 'error', realtimeError: message })
       get().pushToast('error', message)
       return false
     }
@@ -1666,18 +1729,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({
         realtimeSessionId: res.data.sessionId,
         activeRunId: res.data.runId,
-        realtimeState: res.data.state
+        realtimeState: res.data.state,
+        realtimeError: null
       })
       return true
     }
 
-    set({ realtimeState: 'error' })
+    const errorMessage =
+      res.error.code === 'BUDGET_LIMIT_EXCEEDED'
+        ? `API calls blocked locally: ${res.error.message}`
+        : res.error.message
+    set({ realtimeState: 'error', realtimeError: errorMessage })
     if (res.error.code === 'BUDGET_LIMIT_EXCEEDED') {
       void get().refreshUsage(project.id)
-      get().pushToast('error', `API calls blocked locally: ${res.error.message}`)
-    } else {
-      get().pushToast('error', res.error.message)
     }
+    get().pushToast('error', errorMessage)
     return false
   },
 
@@ -1715,7 +1781,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  clearRealtimeTranscript: () => set({ realtimeTranscript: [] }),
+  clearRealtimeTranscript: () => set({ realtimeTranscript: [], realtimeError: null }),
 
   handleStreamEvent: (event) => {
     const isActiveProject = !event.projectId || event.projectId === get().activeProject?.id
@@ -1733,6 +1799,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       let nextRuns = s.runs
       let nextRealtimeState = s.realtimeState
       let nextRealtimeSessionId = s.realtimeSessionId
+      let nextRealtimeError = s.realtimeError
       let nextRealtimeTranscript = s.realtimeTranscript
       let nextAssets = s.assets
 
@@ -1768,22 +1835,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           nextAssets = [event.asset, ...s.assets]
         }
       } else if (event.type === 'realtime_transcript' && event.delta) {
-        nextRealtimeTranscript = [
-          ...s.realtimeTranscript,
+        nextRealtimeTranscript = mergeRealtimeTranscript(
+          s.realtimeTranscript,
           {
-            id: makeId('rt'),
-            sessionId: event.sessionId ?? '',
+            sessionId: event.sessionId,
             runId: event.runId,
             text: event.delta,
             speaker: event.speaker,
-            isFinal: Boolean(event.isFinal),
+            isFinal: event.isFinal,
             timestamp: event.timestamp
-          }
-        ]
+          },
+          () => makeId('rt')
+        )
       } else if (event.type === 'realtime_state') {
         const msg = (event.message ?? '').toLowerCase()
         if (event.status === 'streaming' || msg === 'connected' || msg.startsWith('connected')) {
           nextRealtimeState = 'connected'
+          nextRealtimeError = null
         } else if (event.status === 'running' || msg === 'connecting' || msg.startsWith('connecting')) {
           nextRealtimeState = 'connecting'
         } else if (
@@ -1793,11 +1861,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           msg === 'idle' ||
           msg.includes('closed')
         ) {
-          nextRealtimeState = 'idle'
+          if (s.realtimeState !== 'error') {
+            nextRealtimeState = 'idle'
+          }
           nextRealtimeSessionId = null
         } else if (event.status === 'failed' || msg === 'error') {
           nextRealtimeState = 'error'
           nextRealtimeSessionId = null
+          if (event.message && msg !== 'error') {
+            nextRealtimeError = event.message
+          }
+        }
+      } else if (event.type === 'error') {
+        const isRealtimeError =
+          (Boolean(event.sessionId) && event.sessionId === s.realtimeSessionId) ||
+          event.runId === 'voice_realtime' ||
+          s.realtimeState === 'connecting' ||
+          s.realtimeState === 'connected'
+        if (isRealtimeError) {
+          const msg = event.error?.message || event.message || 'Realtime session error.'
+          nextRealtimeState = 'error'
+          nextRealtimeSessionId = null
+          nextRealtimeError = msg
         }
       }
 
@@ -1837,9 +1922,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         assets: nextAssets,
         realtimeState: nextRealtimeState,
         realtimeSessionId: nextRealtimeSessionId,
+        realtimeError: nextRealtimeError,
         realtimeTranscript: nextRealtimeTranscript
       }
     })
+
+    if (event.type === 'realtime_audio' && event.audioBase64 && isActiveProject) {
+      const payload = {
+        audioBase64: event.audioBase64,
+        mimeType: event.mimeType,
+        sessionId: event.sessionId
+      }
+      for (const listener of realtimeAudioListeners) {
+        listener(payload)
+      }
+    } else if (event.type === 'realtime_interrupted' && isActiveProject) {
+      const payload = { sessionId: event.sessionId }
+      for (const listener of realtimeInterruptedListeners) {
+        listener(payload)
+      }
+    }
 
     if (event.type === 'error' && event.error) {
       if (event.error.code === 'BUDGET_LIMIT_EXCEEDED') {
@@ -2076,10 +2178,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         text,
         ...(resolvedAttachmentIds.length > 0 ? { attachmentAssetIds: resolvedAttachmentIds } : {}),
         sparkModelId: state.selectedModelByStudio.mixed || DEFAULT_MODEL_BY_STUDIO.mixed,
-        reasoningEffort: state.reasoningParams.reasoningEffort
+        reasoningEffort: state.reasoningParams.reasoningEffort,
+        ...(state.reasoningParams.temperature !== undefined
+          ? { temperature: state.reasoningParams.temperature }
+          : {}),
+        ...(state.reasoningParams.maxTokens !== undefined
+          ? { maxTokens: state.reasoningParams.maxTokens }
+          : {})
       })
       if (res.ok) {
-        set({ activeMixedChat: res.data, activeMixedChatId: res.data.id })
+        const lastStreaming = [...res.data.messages]
+          .reverse()
+          .find((m) => m.role === 'assistant' && m.status === 'streaming')
+        set({
+          activeMixedChat: res.data,
+          activeMixedChatId: res.data.id,
+          mixedStreamingMessageId: lastStreaming?.id ?? get().mixedStreamingMessageId
+        })
         void get().refreshMixedChats(pid)
         return true
       } else {
@@ -2105,7 +2220,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         messageId,
         answers,
         sparkModelId: state.selectedModelByStudio.mixed || DEFAULT_MODEL_BY_STUDIO.mixed,
-        reasoningEffort: state.reasoningParams.reasoningEffort
+        reasoningEffort: state.reasoningParams.reasoningEffort,
+        ...(state.reasoningParams.temperature !== undefined
+          ? { temperature: state.reasoningParams.temperature }
+          : {}),
+        ...(state.reasoningParams.maxTokens !== undefined
+          ? { maxTokens: state.reasoningParams.maxTokens }
+          : {})
       })
       if (res.ok) {
         set({ activeMixedChat: res.data })
@@ -2152,6 +2273,32 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  appendMixedVoiceTurn: async (input) => {
+    const project = get().activeProject
+    const trimmed = input.text.trim()
+    if (!project || !trimmed || !window.muse) return null
+    try {
+      const res = await window.muse.mixedChat.appendVoiceTurn({
+        projectId: project.id,
+        chatId: input.chatId,
+        role: input.role,
+        text: trimmed,
+        modelId: input.modelId ?? 'muse-realtime-voice-1.0'
+      })
+      if (res.ok) {
+        set((s) => ({
+          activeMixedChat:
+            s.activeMixedChat?.id === res.data.id ? res.data : s.activeMixedChat
+        }))
+        void get().refreshMixedChats(project.id)
+        return res.data
+      }
+    } catch {
+      // Non-fatal: voice transcript remains visible in the voice panel
+    }
+    return null
+  },
+
   handleMixedChatEvent: (event) => {
     set((s) => {
       if (event.projectId !== s.activeProject?.id) return s
@@ -2187,7 +2334,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ]
       }
 
-      if (event.type === 'assistant_delta' && event.messageId && event.delta) {
+      if (event.type === 'chat_updated' && event.message) {
+        if (!messages.some((m) => m.id === event.message!.id)) {
+          messages = [...messages, event.message]
+        }
+      } else if (event.type === 'assistant_delta' && event.messageId && event.delta) {
         messages = ensureMessage(event.messageId).map((m) =>
           m.id === event.messageId ? { ...m, text: (m.text ?? '') + event.delta } : m
         )

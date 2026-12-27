@@ -38,6 +38,13 @@ export interface HttpRequestOptions {
   onRetry?: (info: RetryInfo) => void
 }
 
+export interface RateLimitInfo {
+  limitRequests?: number
+  remainingRequests?: number
+  limitTokens?: number
+  remainingTokens?: number
+}
+
 export interface MetaHttpClientOptions {
   baseUrl?: string
   secretProvider: SecretProvider
@@ -46,30 +53,74 @@ export interface MetaHttpClientOptions {
   defaultMaxRetries?: number
   defaultBaseBackoffMs?: number
   beforeRequest?: () => Promise<void> | void
+  onRateLimit?: (info: RateLimitInfo) => void
 }
 
 function defaultRedact(input: string): string {
   return input
-    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, 'Bearer [REDACTED]')
-    .replace(/LLM_[A-Za-z0-9_\-]+/g, '[REDACTED_KEY]')
-    .replace(/(x-api-key["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]')
+    .replace(/\bLLM[_|][A-Za-z0-9._-]{4,}/g, '[REDACTED_KEY]')
+    .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+    .replace(/\b(Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/\b(x-api-key)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[REDACTED]')
+    .replace(/\b(authorization)(["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',}]+/gi, '$1$2[REDACTED]')
+    .replace(/\b(api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[REDACTED]')
+    .replace(/\b(meta[_-]?api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[REDACTED]')
+    .replace(/\b(access[_-]?token)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[REDACTED]')
+    .replace(/\b(client[_-]?secret)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[REDACTED]')
+    .replace(/\b(set-cookie|cookie)(["']?\s*[:=]\s*["']?)[^\r\n"',}]+/gi, '$1$2[REDACTED]')
+}
+
+export function parseRateLimitHeaders(headers: Headers): RateLimitInfo | undefined {
+  const parseNum = (name: string): number | undefined => {
+    const raw = headers.get(name)
+    if (!raw) return undefined
+    const num = Number(raw.trim())
+    return Number.isFinite(num) ? num : undefined
+  }
+  const limitRequests = parseNum('x-ratelimit-limit-requests')
+  const remainingRequests = parseNum('x-ratelimit-remaining-requests')
+  const limitTokens = parseNum('x-ratelimit-limit-tokens')
+  const remainingTokens = parseNum('x-ratelimit-remaining-tokens')
+  if (
+    limitRequests === undefined &&
+    remainingRequests === undefined &&
+    limitTokens === undefined &&
+    remainingTokens === undefined
+  ) {
+    return undefined
+  }
+  return { limitRequests, remainingRequests, limitTokens, remainingTokens }
 }
 
 export class MetaApiError extends Error {
   readonly code: IpcErrorCode
   readonly statusCode?: number
   readonly retryAfterMs?: number
+  readonly errorType?: string
+  readonly errorParam?: string
+  readonly errorCode?: string
 
   constructor(
     code: IpcErrorCode,
     message: string,
-    options?: { statusCode?: number; retryAfterMs?: number; cause?: unknown }
+    options?: {
+      statusCode?: number
+      retryAfterMs?: number
+      cause?: unknown
+      errorType?: string
+      errorParam?: string
+      errorCode?: string
+    }
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined)
     this.name = 'MetaApiError'
     this.code = code
     this.statusCode = options?.statusCode
     this.retryAfterMs = options?.retryAfterMs
+    this.errorType = options?.errorType
+    this.errorParam = options?.errorParam
+    this.errorCode = options?.errorCode
   }
 
   toPayload(): IpcErrorPayload {
@@ -131,14 +182,20 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-function mapStatusToErrorCode(statusCode: number): IpcErrorCode {
-  if (statusCode === 401 || statusCode === 403) return 'UNAUTHORIZED'
+function mapStatusToErrorCode(statusCode: number, errorType?: string): IpcErrorCode {
+  if (statusCode === 401 || statusCode === 403 || errorType === 'authentication_error') {
+    return 'UNAUTHORIZED'
+  }
   if (statusCode === 404) return 'NOT_FOUND'
   if (statusCode === 409) return 'CONFLICT'
   if (statusCode === 429) return 'RATE_LIMITED'
-  if (statusCode >= 400 && statusCode < 500) return 'API_ERROR'
+  if (statusCode === 400 || statusCode === 422 || errorType === 'invalid_request_error') {
+    return 'VALIDATION_ERROR'
+  }
   return 'API_ERROR'
 }
+
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504])
 
 export function mapErrorToMetaApiError(
   error: unknown,
@@ -148,7 +205,10 @@ export function mapErrorToMetaApiError(
     return new MetaApiError(error.code, redact(error.message), {
       statusCode: error.statusCode,
       retryAfterMs: error.retryAfterMs,
-      cause: error.cause
+      cause: error.cause,
+      errorType: error.errorType,
+      errorParam: error.errorParam,
+      errorCode: error.errorCode
     })
   }
   if (
@@ -194,10 +254,12 @@ export class MetaHttpClient {
   readonly baseUrl: string
   readonly secretProvider: SecretProvider
   readonly redact: RedactorFn
+  lastRateLimit?: RateLimitInfo
   private readonly fetchImpl: typeof fetch
   private readonly defaultMaxRetries: number
   private readonly defaultBaseBackoffMs: number
   private readonly beforeRequest?: () => Promise<void> | void
+  private readonly onRateLimit?: (info: RateLimitInfo) => void
 
   constructor(options: MetaHttpClientOptions) {
     this.baseUrl = (options.baseUrl ?? META_API_BASE_URL).replace(/\/+$/, '')
@@ -207,6 +269,7 @@ export class MetaHttpClient {
     this.defaultMaxRetries = options.defaultMaxRetries ?? 3
     this.defaultBaseBackoffMs = options.defaultBaseBackoffMs ?? 500
     this.beforeRequest = options.beforeRequest
+    this.onRateLimit = options.onRateLimit
   }
 
   resolveUrl(pathOrUrl: string): string {
@@ -217,26 +280,40 @@ export class MetaHttpClient {
     return `${this.baseUrl}${normalizedPath}`
   }
 
-  private async extractErrorMessage(response: Response): Promise<string> {
+  private async extractErrorDetails(response: Response): Promise<{
+    message: string
+    errorType?: string
+    errorParam?: string
+    errorCode?: string
+  }> {
     let raw = ''
     try {
       raw = await response.text()
     } catch {
-      return `HTTP ${response.status} ${response.statusText}`.trim()
+      return { message: `HTTP ${response.status} ${response.statusText}`.trim() }
     }
     if (!raw) {
-      return `HTTP ${response.status} ${response.statusText}`.trim()
+      return { message: `HTTP ${response.status} ${response.statusText}`.trim() }
     }
     try {
-      const parsed = JSON.parse(raw) as { error?: { message?: string }; message?: string }
+      const parsed = JSON.parse(raw) as {
+        error?: { message?: string; type?: string; param?: string; code?: string }
+        message?: string
+      }
       const msg = parsed?.error?.message ?? parsed?.message
+      const errorType = typeof parsed?.error?.type === 'string' ? parsed.error.type : undefined
+      const errorParam = typeof parsed?.error?.param === 'string' ? parsed.error.param : undefined
+      const errorCode =
+        typeof parsed?.error?.code === 'string' || typeof parsed?.error?.code === 'number'
+          ? String(parsed.error.code)
+          : undefined
       if (typeof msg === 'string' && msg.trim()) {
-        return this.redact(msg.trim())
+        return { message: this.redact(msg.trim()), errorType, errorParam, errorCode }
       }
     } catch {
       // Plain text error body
     }
-    return this.redact(raw.slice(0, 600).trim())
+    return { message: this.redact(raw.slice(0, 600).trim()) }
   }
 
   /**
@@ -309,27 +386,45 @@ export class MetaHttpClient {
             throw new MetaApiError('CANCELLED', 'Request was cancelled.')
           }
           const msg = err instanceof Error ? err.message : String(err)
+          if (isReplayableBody && attempt < maxRetries) {
+            const retryAfterMs = computeBackoffMs(attempt, baseBackoffMs)
+            options.onRetry?.({
+              attempt: attempt + 1,
+              maxRetries,
+              retryAfterMs,
+              statusCode: 0,
+              message: this.redact(msg) || `Network error. Retrying in ${retryAfterMs}ms.`
+            })
+            await sleepWithAbort(retryAfterMs, options.signal)
+            continue
+          }
           throw new MetaApiError('NETWORK_ERROR', this.redact(msg), { cause: err })
         }
 
         if (timeoutId) clearTimeout(timeoutId)
         if (options.signal) options.signal.removeEventListener('abort', onExternalAbort)
 
+        const rateLimit = parseRateLimitHeaders(response.headers)
+        if (rateLimit) {
+          this.lastRateLimit = rateLimit
+          this.onRateLimit?.(rateLimit)
+        }
+
         if (response.ok) {
           return response
         }
 
-        if (response.status === 429 && isReplayableBody && attempt < maxRetries) {
+        if (RETRYABLE_STATUS_CODES.has(response.status) && isReplayableBody && attempt < maxRetries) {
           const retryAfterHeader = parseRetryAfterMs(response.headers.get('retry-after'))
           const retryAfterMs = retryAfterHeader ?? computeBackoffMs(attempt, baseBackoffMs)
           // Drain error body so sockets can be reused cleanly.
-          const errMessage = await this.extractErrorMessage(response)
+          const details = await this.extractErrorDetails(response)
           options.onRetry?.({
             attempt: attempt + 1,
             maxRetries,
             retryAfterMs,
-            statusCode: 429,
-            message: errMessage || `Rate limited (429). Retrying in ${retryAfterMs}ms.`
+            statusCode: response.status,
+            message: details.message || `HTTP ${response.status}. Retrying in ${retryAfterMs}ms.`
           })
           await sleepWithAbort(retryAfterMs, options.signal)
           continue
@@ -339,11 +434,18 @@ export class MetaHttpClient {
           response.status === 429
             ? parseRetryAfterMs(response.headers.get('retry-after'))
             : undefined
-        const errorMessage = await this.extractErrorMessage(response)
-        throw new MetaApiError(mapStatusToErrorCode(response.status), errorMessage, {
-          statusCode: response.status,
-          retryAfterMs
-        })
+        const details = await this.extractErrorDetails(response)
+        throw new MetaApiError(
+          mapStatusToErrorCode(response.status, details.errorType),
+          details.message,
+          {
+            statusCode: response.status,
+            retryAfterMs,
+            errorType: details.errorType,
+            errorParam: details.errorParam,
+            errorCode: details.errorCode
+          }
+        )
       }
     }
 

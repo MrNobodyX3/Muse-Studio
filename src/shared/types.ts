@@ -21,7 +21,7 @@ export type Modality = 'text' | 'image' | 'video' | 'audio' | 'pdf' | 'json' | '
 
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
-export type ReasoningEndpoint = 'chat_completions' | 'responses'
+export type ReasoningEndpoint = 'chat_completions' | 'responses' | 'messages'
 
 export type AssetKind = 'reference' | 'output'
 
@@ -67,6 +67,16 @@ export interface IpcErrorPayload {
   code: IpcErrorCode
   message: string
   statusCode?: number
+  errorType?: string
+  errorParam?: string
+  errorCode?: string
+}
+
+export interface RateLimitInfo {
+  limitRequests?: number
+  remainingRequests?: number
+  limitTokens?: number
+  remainingTokens?: number
 }
 
 export type IpcResult<T> =
@@ -226,6 +236,7 @@ export interface ModelPricing {
 export interface ReasoningParameterCapabilities {
   endpoints: ReasoningEndpoint[]
   reasoningEfforts?: ReasoningEffort[]
+  defaultReasoningEffort?: ReasoningEffort
   supportsTemperature: boolean
   minTemperature?: number
   maxTemperature?: number
@@ -242,6 +253,9 @@ export interface ImageParameterCapabilities {
   sizes: string[]
   aspectRatios: string[]
   qualities: string[]
+  outputFormats?: Array<'webp' | 'png' | 'jpeg'>
+  responseFormats?: Array<'b64_json'>
+  reasoningStrengths?: Array<'low' | 'high'>
   minCount: number
   maxCount: number
   maxReferenceImages?: number
@@ -323,6 +337,7 @@ export interface UsageMetrics {
   cachedInputTokens?: number
   outputTokens?: number
   reasoningTokens?: number
+  webSearchQueries?: number
   imagesGenerated?: number
   videoSeconds?: number
   inputVideoSeconds?: number
@@ -408,6 +423,14 @@ export interface ReasoningParams {
   reasoningEffort?: ReasoningEffort
   maxTokens?: number
   temperature?: number
+  topP?: number
+  seed?: number
+  stop?: string | string[]
+  responseFormat?: Record<string, unknown>
+  tools?: Array<Record<string, unknown>>
+  toolChoice?: string | Record<string, unknown>
+  parallelToolCalls?: boolean
+  previousResponseId?: string
   systemPrompt?: string
   history?: ChatMessageInput[]
 }
@@ -418,6 +441,10 @@ export interface ImageParams {
   aspectRatio?: string
   count?: number
   quality?: string
+  outputFormat?: 'webp' | 'png' | 'jpeg'
+  responseFormat?: 'b64_json'
+  safetyIdentifier?: string
+  reasoningStrength?: 'low' | 'high'
 }
 
 export interface VideoParams {
@@ -525,6 +552,7 @@ export type RunStreamEventType =
   | 'realtime_transcript'
   | 'realtime_audio'
   | 'realtime_state'
+  | 'realtime_interrupted'
 
 export interface RunStreamEvent {
   runId: string
@@ -559,6 +587,12 @@ export interface RunStreamEvent {
 // Realtime Voice / ASR Session Types
 // ---------------------------------------------------------------------------
 
+export interface RealtimePreseededHistoryItem {
+  role: 'user' | 'assistant' | 'developer'
+  text?: string
+  content?: Array<{ type: 'input_text' | 'text'; text: string }>
+}
+
 export interface RealtimeStartRequest {
   projectId: string
   sessionId?: string
@@ -568,6 +602,9 @@ export interface RealtimeStartRequest {
   delegatedModelId?: string
   outputSubfolder?: string
   sampleRate?: number
+  instructions?: string
+  mixedChatId?: string
+  preseededHistory?: RealtimePreseededHistoryItem[]
 }
 
 export interface RealtimeStartResult {
@@ -578,7 +615,7 @@ export interface RealtimeStartResult {
 
 export interface RealtimeSendRequest {
   sessionId: string
-  type: 'audio_chunk' | 'text' | 'commit' | 'config'
+  type: 'audio_chunk' | 'text' | 'commit' | 'config' | 'cancel'
   audioBase64?: string
   mimeType?: string
   text?: string
@@ -629,6 +666,7 @@ export interface AppSettings {
   defaultReasoningEffort: ReasoningEffort
   sidebarCollapsed: boolean
   inspectorCollapsed: boolean
+  hideMixedRealtimeVoiceWarning?: boolean
   customPrompts?: Record<string, CustomPromptEntry>
 }
 
@@ -640,6 +678,7 @@ export interface AppSettingsPatch {
   defaultReasoningEffort?: ReasoningEffort
   sidebarCollapsed?: boolean
   inspectorCollapsed?: boolean
+  hideMixedRealtimeVoiceWarning?: boolean
   customPrompts?: Record<string, CustomPromptEntry | null>
 }
 

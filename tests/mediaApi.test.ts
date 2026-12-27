@@ -15,7 +15,7 @@ describe('createVideoJob', () => {
     }
   })
 
-  it('sends valid JSON with duration and ratio (omitting resolution/aspect_ratio)', async () => {
+  it('sends valid JSON with duration, ratio, and resolution (omitting aspect_ratio)', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: 'vid-1', status: 'queued' }), {
         status: 200,
@@ -44,9 +44,9 @@ describe('createVideoJob', () => {
       model: 'muse-video-2.0',
       prompt: 'A drone shot over snowy mountains at sunrise',
       duration: 8,
-      ratio: '16:9'
+      ratio: '16:9',
+      resolution: '720p'
     })
-    expect(parsed.resolution).toBeUndefined()
     expect(parsed.aspect_ratio).toBeUndefined()
   })
 
@@ -245,12 +245,11 @@ describe('createVideoJob', () => {
       prompt: 'A neon skyline',
       response_format: 'b64_json',
       size: '1280x720',
-      n: 1,
-      quality: 'high'
+      n: 1
     })
   })
 
-  it('maps aspectRatio to size, never sends aspect_ratio, and omits quality auto', async () => {
+  it('maps aspectRatio (including 21:9 and auto) to size, never sends aspect_ratio, and omits quality for muse-image-2.0', async () => {
     const fetchMock = vi.fn().mockImplementation(
       async () =>
         new Response(
@@ -275,6 +274,10 @@ describe('createVideoJob', () => {
     expect(body.quality).toBeUndefined()
 
     expect(resolveImageSize({ aspectRatio: '9:16' })).toBe('768x1344')
+    expect(resolveImageSize({ aspectRatio: '4:3' })).toBe('1152x896')
+    expect(resolveImageSize({ aspectRatio: '3:4' })).toBe('896x1152')
+    expect(resolveImageSize({ aspectRatio: '21:9' })).toBe('1344x576')
+    expect(resolveImageSize({ aspectRatio: 'auto' })).toBe('auto')
     expect(resolveImageSize({ size: '1536x1024', aspectRatio: '1:1' })).toBe('1536x1024')
   })
 })

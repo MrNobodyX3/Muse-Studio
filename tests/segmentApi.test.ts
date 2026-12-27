@@ -68,7 +68,7 @@ describe('runSegmentation', () => {
     })
   })
 
-  it('sends JSON descriptor for geometric points/boxes and enforces min 50 video frames in usage', async () => {
+  it('uploads video via /v1/files, sends stream:true SSE request, and enforces min 50 video frames in usage', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'muse-seg-vid-'))
     tempDirs.push(dir)
     const vidPath = join(dir, 'clip.mp4')
@@ -88,12 +88,23 @@ describe('runSegmentation', () => {
       url: 'muse-asset://proj-1/asset-seg-vid'
     }
 
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ segments: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
-    )
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'file_vid_123' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          'data: {"output_text":"<0f> label=runner [10,20,30,40]"}\n\ndata: [DONE]\n\n',
+          {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' }
+          }
+        )
+      )
     const client = new MetaHttpClient({
       secretProvider: { withApiKey: (fn) => fn('test-key') },
       fetchImpl: fetchMock as unknown as typeof fetch
@@ -111,15 +122,26 @@ describe('runSegmentation', () => {
     })
 
     expect(res.usage.samVideoFrames).toBe(50)
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(res.payload.segments).toEqual([
+      { label: 'runner', frameIndex: 0, bbox: [10, 20, 30, 40] }
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [uploadUrl] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(uploadUrl).toContain('/files')
+    const [, init] = fetchMock.mock.calls[1] as [string, RequestInit]
     const parsed = JSON.parse(init.body as string) as {
+      stream?: boolean
       input: Array<{ content: Array<Record<string, unknown>> }>
     }
+    expect(parsed.stream).toBe(true)
     const descriptor = JSON.parse(parsed.input[0].content[0].text as string) as Record<string, unknown>
     expect(descriptor.text_prompts).toEqual(['runner'])
     expect(descriptor.points).toEqual([{ x: 10, y: 20, label: 1 }])
     expect(descriptor.boxes).toEqual([{ x1: 0, y1: 0, x2: 50, y2: 50 }])
     expect(descriptor.frame_count).toBe(25)
-    expect(parsed.input[0].content[1].type).toBe('input_file')
+    expect(parsed.input[0].content[1]).toEqual({
+      type: 'input_file',
+      file_id: 'file_vid_123'
+    })
   })
 })

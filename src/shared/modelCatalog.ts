@@ -311,8 +311,11 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
       image: {
         modes: ['generate', 'edit'],
         sizes: ['1024x1024', '1024x1536', '1536x1024', '1280x720', '720x1280'],
-        aspectRatios: ['1:1', '16:9', '9:16', '3:2', '2:3'],
+        aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9', '3:2', '2:3'],
         qualities: ['auto', 'standard', 'high'],
+        outputFormats: ['webp', 'png', 'jpeg'],
+        responseFormats: ['b64_json'],
+        reasoningStrengths: ['low', 'high'],
         minCount: 1,
         maxCount: 4,
         maxReferenceImages: 10
@@ -373,8 +376,8 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
         minDurationSeconds: 4,
         maxDurationSeconds: 30,
         defaultDurationSeconds: 5,
-        aspectRatios: ['16:9', '9:16', '1:1'],
-        resolutions: ['720p', '480p'],
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto'],
+        resolutions: ['720p'],
         supportsInputAssets: true,
         supportsExtend: true
       }
@@ -409,7 +412,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
         supportsLanguage: true,
         supportsDiarize: true,
         supportsDelegatedModel: false,
-        sampleRates: [16000, 24000, 48000]
+        sampleRates: [16000, 24000]
       }
     },
     pricing: {
@@ -438,7 +441,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
         supportsLanguage: true,
         supportsDiarize: false,
         supportsDelegatedModel: true,
-        sampleRates: [16000, 24000, 48000]
+        sampleRates: [16000, 24000]
       }
     },
     pricing: {
@@ -464,7 +467,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
     inputModalities: ['image', 'video', 'text'],
     outputModalities: ['mask', 'json'],
     endpoints: ['/v1/responses'],
-    supportsStreaming: false,
+    supportsStreaming: true,
     parameterCapabilities: {
       segment: {
         supportsTextPrompts: true,

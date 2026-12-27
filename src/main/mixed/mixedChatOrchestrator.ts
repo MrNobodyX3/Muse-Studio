@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { DEFAULT_MODEL_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
+import {
+  clampRunRequestParamsForModel,
+  DEFAULT_MODEL_BY_STUDIO,
+  getBuiltinModel
+} from '@shared/modelCatalog'
 import type {
+  AssetRef,
   ChatMessageInput,
   ImageParams,
   MixedChatEvent,
@@ -8,6 +13,7 @@ import type {
   MixedChatSession,
   MixedChatSummary,
   MixedGenerationCard,
+  RealtimePreseededHistoryItem,
   ReasoningEffort,
   RunRequest,
   RunStreamEvent,
@@ -38,6 +44,103 @@ interface GenerationTask {
   runIds: Set<string>
 }
 
+interface VoiceDelegationTracker {
+  projectId: string
+  mixedChatId?: string
+  userDeltaBuffer: string
+  lastCompletedUserTranscript: string | null
+  pendingTranscriptWaiters: Array<{
+    resolve: (text: string) => void
+    timer: ReturnType<typeof setTimeout>
+  }>
+}
+
+const DELEGATION_TRANSCRIPT_TIMEOUT_MS = 2500
+const VOICE_USER_DEDUPE_WINDOW_MS = 15_000
+
+const MAX_VOICE_HISTORY_MESSAGES = 20
+const MAX_VOICE_HISTORY_CHARS = 8000
+
+/**
+ * Builds concise realtime voice instructions seeded with the active Mixed chat
+ * session context, project assets, and recent conversation history.
+ */
+export function buildMixedVoiceInstructions(
+  session: MixedChatSession,
+  assets: AssetRef[],
+  extraInstructions?: string
+): string {
+  const parts: string[] = [
+    'You are Muse Realtime Voice assisting inside a Mixed Spark Chat session. Keep spoken responses natural, concise, and helpful.'
+  ]
+
+  if (session.systemPrompt?.trim()) {
+    parts.push(`Session instructions:\n${session.systemPrompt.trim()}`)
+  }
+
+  if (assets.length > 0) {
+    const assetLines = assets
+      .slice(0, 20)
+      .map((a) => `- ${a.filename} (${a.modality}, ${a.kind})`)
+    parts.push(`Project assets available:\n${assetLines.join('\n')}`)
+  }
+
+  const historyLines: string[] = []
+  let totalChars = 0
+  const recentMessages = session.messages
+    .filter((m) => m.role !== 'system' && Boolean(m.text?.trim()))
+    .slice(-MAX_VOICE_HISTORY_MESSAGES)
+
+  for (const msg of recentMessages) {
+    const label = msg.role === 'user' ? 'User' : 'Assistant'
+    const text = msg.text!.trim()
+    const line = `${label}: ${text}`
+    if (totalChars + line.length > MAX_VOICE_HISTORY_CHARS) {
+      break
+    }
+    historyLines.push(line)
+    totalChars += line.length
+  }
+
+  if (historyLines.length > 0) {
+    parts.push(`Recent conversation history:\n${historyLines.join('\n')}`)
+  }
+
+  if (extraInstructions?.trim()) {
+    parts.push(extraInstructions.trim())
+  }
+
+  return parts.join('\n\n')
+}
+
+/**
+ * Extracts bounded conversation turns from a Mixed chat session for the
+ * `session.preseeded_history` field of `muse-realtime-voice-1.0`.
+ */
+export function buildMixedVoicePreseededHistory(
+  session: MixedChatSession
+): RealtimePreseededHistoryItem[] {
+  const history: RealtimePreseededHistoryItem[] = []
+  let totalChars = 0
+  const recentMessages = session.messages
+    .filter((m) => m.role !== 'system' && Boolean(m.text?.trim()))
+    .slice(-MAX_VOICE_HISTORY_MESSAGES)
+
+  for (const msg of recentMessages) {
+    const text = msg.text!.trim()
+    if (totalChars + text.length > MAX_VOICE_HISTORY_CHARS) {
+      break
+    }
+    history.push({
+      role: msg.role === 'user' ? 'user' : 'assistant',
+      text
+    })
+    totalChars += text.length
+  }
+
+  return history
+}
+
 export class MixedChatOrchestrator {
   private readonly store: MixedChatStore
   private readonly runOrchestrator: RunOrchestrator
@@ -47,6 +150,7 @@ export class MixedChatOrchestrator {
   private readonly activeSparkTurns = new Map<string, AbortController>()
   private readonly activeGenerationTasks = new Map<string, Set<GenerationTask>>()
   private readonly saveQueues = new Map<string, Promise<unknown>>()
+  private readonly voiceTrackers = new Map<string, VoiceDelegationTracker>()
 
   constructor(deps: {
     store: MixedChatStore
@@ -58,6 +162,9 @@ export class MixedChatOrchestrator {
     this.runOrchestrator = deps.runOrchestrator
     this.assetManager = deps.assetManager
     this.settingsStore = deps.settingsStore
+    this.runOrchestrator.onStreamEvent((event) => {
+      this.handleRunStreamEvent(event)
+    })
   }
 
   onEvent(listener: (event: MixedChatEvent) => void): () => void {
@@ -157,12 +264,28 @@ export class MixedChatOrchestrator {
     return this.store.delete(projectId, chatId)
   }
 
-  cancelTurn(chatId: string): boolean {
+  cancelTurn(chatId: string, includeGenerations = false): boolean {
+    let cancelled = false
     const controller = this.activeSparkTurns.get(chatId)
-    if (!controller) return false
-    controller.abort()
-    this.activeSparkTurns.delete(chatId)
-    return true
+    if (controller) {
+      controller.abort()
+      this.activeSparkTurns.delete(chatId)
+      cancelled = true
+    }
+    if (includeGenerations) {
+      const tasks = this.activeGenerationTasks.get(chatId)
+      if (tasks) {
+        for (const task of tasks) {
+          task.controller.abort()
+          for (const runId of task.runIds) {
+            this.runOrchestrator.cancelRun(runId)
+          }
+        }
+        this.activeGenerationTasks.delete(chatId)
+        cancelled = true
+      }
+    }
+    return cancelled
   }
 
   private cancelAllForChat(chatId: string): void {
@@ -187,6 +310,8 @@ export class MixedChatOrchestrator {
     attachmentAssetIds?: string[]
     sparkModelId?: string
     reasoningEffort?: ReasoningEffort
+    temperature?: number
+    maxTokens?: number
   }): Promise<MixedChatSession> {
     this.cancelTurn(input.chatId)
 
@@ -251,10 +376,363 @@ export class MixedChatOrchestrator {
       assistantMessage,
       sparkController,
       input.attachmentAssetIds ?? [],
-      input.reasoningEffort
+      input.reasoningEffort,
+      input.temperature,
+      input.maxTokens
     )
 
     return session
+  }
+
+  /**
+   * Appends a completed user or assistant voice transcript turn to a Mixed chat
+   * session and emits `chat_updated` to listeners.
+   */
+  async appendVoiceTurn(input: {
+    projectId: string
+    chatId: string
+    role: 'user' | 'assistant'
+    text: string
+    modelId?: string
+  }): Promise<MixedChatSession> {
+    const now = new Date().toISOString()
+    const nowMs = Date.now()
+    const trimmedText = input.text.trim()
+    const voiceMessage: MixedChatMessage = {
+      id: randomUUID(),
+      chatId: input.chatId,
+      role: input.role,
+      createdAt: now,
+      text: trimmedText,
+      modelId:
+        input.modelId?.trim() ||
+        (input.role === 'assistant' ? 'muse-realtime-voice-1.0' : undefined),
+      status: 'completed'
+    }
+
+    let deduped = false
+    const { session, summary } = await this.updateSession(
+      input.projectId,
+      input.chatId,
+      (latest) => {
+        if (input.role === 'user' && this.hasRecentUserMessage(latest, trimmedText, nowMs)) {
+          deduped = true
+          return
+        }
+        if (
+          input.role === 'user' &&
+          latest.messages.length === 0 &&
+          latest.title === 'New Mixed Chat'
+        ) {
+          const cleaned = trimmedText.replace(/\s+/g, ' ')
+          if (cleaned) {
+            latest.title = cleaned.length > 48 ? `${cleaned.slice(0, 48)}…` : cleaned
+          }
+        }
+        latest.messages.push(voiceMessage)
+      }
+    )
+
+    if (!deduped) {
+      this.emit({
+        type: 'chat_updated',
+        projectId: session.projectId,
+        chatId: session.id,
+        message: voiceMessage,
+        summary
+      })
+    }
+
+    return session
+  }
+
+  private hasRecentUserMessage(
+    session: MixedChatSession,
+    trimmedText: string,
+    nowMs: number
+  ): boolean {
+    const recentSlice = session.messages.slice(-2)
+    return recentSlice.some((m) => {
+      if (m.role !== 'user' || m.text?.trim() !== trimmedText) return false
+      const createdMs = Date.parse(m.createdAt)
+      return Number.isNaN(createdMs) || nowMs - createdMs <= VOICE_USER_DEDUPE_WINDOW_MS
+    })
+  }
+
+  private getOrCreateVoiceTracker(
+    sessionId: string,
+    projectId: string,
+    mixedChatId?: string
+  ): VoiceDelegationTracker {
+    let tracker = this.voiceTrackers.get(sessionId)
+    if (!tracker) {
+      tracker = {
+        projectId,
+        mixedChatId,
+        userDeltaBuffer: '',
+        lastCompletedUserTranscript: null,
+        pendingTranscriptWaiters: []
+      }
+      this.voiceTrackers.set(sessionId, tracker)
+    } else if (mixedChatId && !tracker.mixedChatId) {
+      tracker.mixedChatId = mixedChatId
+    }
+    return tracker
+  }
+
+  private handleRunStreamEvent(event: RunStreamEvent): void {
+    if (event.studioMode !== 'voice' || !event.sessionId) return
+    const sessionId = event.sessionId
+
+    if (event.type === 'realtime_interrupted') {
+      const tracker = this.voiceTrackers.get(sessionId)
+      if (tracker) {
+        tracker.lastCompletedUserTranscript = null
+        if (tracker.pendingTranscriptWaiters.length === 0) {
+          tracker.userDeltaBuffer = ''
+        }
+      }
+      return
+    }
+
+    if (event.type === 'realtime_transcript') {
+      if (event.speaker?.toLowerCase() !== 'user') return
+      const tracker = this.getOrCreateVoiceTracker(sessionId, event.projectId, event.mixedChatId)
+
+      if (event.isFinal) {
+        const completedText = (event.delta ?? '').trim()
+        if (tracker.pendingTranscriptWaiters.length > 0) {
+          const waiter = tracker.pendingTranscriptWaiters.shift()!
+          clearTimeout(waiter.timer)
+          const resolved = completedText || tracker.userDeltaBuffer.trim()
+          tracker.userDeltaBuffer = ''
+          tracker.lastCompletedUserTranscript = null
+          waiter.resolve(resolved)
+        } else {
+          tracker.lastCompletedUserTranscript = completedText
+          tracker.userDeltaBuffer = ''
+        }
+      } else if (event.delta) {
+        if (tracker.lastCompletedUserTranscript !== null) {
+          tracker.lastCompletedUserTranscript = null
+        }
+        tracker.userDeltaBuffer += event.delta
+      }
+      return
+    }
+
+    if (event.type === 'realtime_delegation' && event.delegationId && event.mixedChatId) {
+      this.getOrCreateVoiceTracker(sessionId, event.projectId, event.mixedChatId)
+      void this.handleRealtimeDelegation({
+        sessionId,
+        projectId: event.projectId,
+        chatId: event.mixedChatId,
+        delegationId: event.delegationId
+      })
+      return
+    }
+
+    if (
+      (event.type === 'realtime_state' && event.status === 'completed') ||
+      event.type === 'completed' ||
+      event.type === 'error'
+    ) {
+      const tracker = this.voiceTrackers.get(sessionId)
+      if (tracker) {
+        while (tracker.pendingTranscriptWaiters.length > 0) {
+          const waiter = tracker.pendingTranscriptWaiters.shift()!
+          clearTimeout(waiter.timer)
+          waiter.resolve(tracker.userDeltaBuffer.trim())
+        }
+        this.voiceTrackers.delete(sessionId)
+      }
+    }
+  }
+
+  private captureDelegatedUserTranscript(
+    sessionId: string,
+    projectId: string,
+    mixedChatId: string
+  ): Promise<string> {
+    const tracker = this.getOrCreateVoiceTracker(sessionId, projectId, mixedChatId)
+    if (tracker.lastCompletedUserTranscript) {
+      const text = tracker.lastCompletedUserTranscript
+      tracker.lastCompletedUserTranscript = null
+      tracker.userDeltaBuffer = ''
+      return Promise.resolve(text)
+    }
+
+    return new Promise<string>((resolve) => {
+      const timer = setTimeout(() => {
+        const idx = tracker.pendingTranscriptWaiters.findIndex((w) => w.timer === timer)
+        if (idx >= 0) {
+          tracker.pendingTranscriptWaiters.splice(idx, 1)
+        }
+        const fallback = tracker.userDeltaBuffer.trim()
+        tracker.userDeltaBuffer = ''
+        resolve(fallback)
+      }, DELEGATION_TRANSCRIPT_TIMEOUT_MS)
+      tracker.pendingTranscriptWaiters.push({ resolve, timer })
+    })
+  }
+
+  private async handleRealtimeDelegation(input: {
+    sessionId: string
+    projectId: string
+    chatId: string
+    delegationId: string
+  }): Promise<void> {
+    try {
+      const spokenText = (
+        await this.captureDelegatedUserTranscript(input.sessionId, input.projectId, input.chatId)
+      ).trim()
+
+      if (!spokenText) {
+        if (this.runOrchestrator.realtimeManager.hasSession(input.sessionId)) {
+          this.runOrchestrator.realtimeManager.sendDelegationOutput(
+            input.sessionId,
+            input.delegationId,
+            'No spoken request was captured to delegate.'
+          )
+        }
+        return
+      }
+
+      const result = await this.executeDelegatedTurn({
+        projectId: input.projectId,
+        chatId: input.chatId,
+        text: spokenText
+      })
+
+      if (this.runOrchestrator.realtimeManager.hasSession(input.sessionId)) {
+        const summaryText = this.formatDelegationOutput(
+          result.assistantMessage,
+          result.generations
+        )
+        this.runOrchestrator.realtimeManager.sendDelegationOutput(
+          input.sessionId,
+          input.delegationId,
+          summaryText
+        )
+      }
+    } catch (error) {
+      if (this.runOrchestrator.realtimeManager.hasSession(input.sessionId)) {
+        const safeMsg = redactSecrets(error instanceof Error ? error.message : String(error))
+        this.runOrchestrator.realtimeManager.sendDelegationOutput(
+          input.sessionId,
+          input.delegationId,
+          `Delegated Mixed turn failed: ${safeMsg}`
+        )
+      }
+    }
+  }
+
+  private formatDelegationOutput(
+    assistantMessage: MixedChatMessage,
+    generations: MixedGenerationCard[]
+  ): string {
+    const parts: string[] = []
+    const replyText = assistantMessage.text?.trim()
+    if (replyText) {
+      parts.push(replyText)
+    }
+    if (generations.length > 0) {
+      const lines = generations.map((g) => {
+        if (g.status === 'completed') {
+          const count = g.outputAssetIds.length
+          return `- ${g.action} (${g.modelId}): completed (${count} output asset${count === 1 ? '' : 's'})`
+        }
+        const errMsg = g.error?.message ? `: ${g.error.message}` : ''
+        return `- ${g.action} (${g.modelId}): ${g.status}${errMsg}`
+      })
+      parts.push(`Executed actions:\n${lines.join('\n')}`)
+    }
+    if (assistantMessage.status === 'failed' && assistantMessage.error?.message) {
+      parts.push(`Error: ${assistantMessage.error.message}`)
+    }
+    return parts.join('\n\n').trim() || 'Delegated Mixed turn completed.'
+  }
+
+  /**
+   * Executes a delegated Mixed Spark turn (including any triggered generation
+   * DAG tasks) independently of the realtime WebSocket lifetime, avoiding
+   * duplicate user bubbles if the voice transcript was already appended.
+   */
+  async executeDelegatedTurn(input: {
+    projectId: string
+    chatId: string
+    text: string
+  }): Promise<{ assistantMessage: MixedChatMessage; generations: MixedGenerationCard[] }> {
+    this.cancelTurn(input.chatId)
+
+    const now = new Date().toISOString()
+    const nowMs = Date.now()
+    const trimmedText = input.text.trim()
+
+    let addedUserMessage: MixedChatMessage | undefined
+    let assistantMessage!: MixedChatMessage
+
+    const { session, summary } = await this.updateSession(
+      input.projectId,
+      input.chatId,
+      (latest) => {
+        assistantMessage = {
+          id: randomUUID(),
+          chatId: latest.id,
+          role: 'assistant',
+          createdAt: now,
+          text: '',
+          reasoningText: '',
+          modelId: latest.sparkModelId || DEFAULT_MODEL_BY_STUDIO.mixed,
+          status: 'streaming'
+        }
+
+        if (!this.hasRecentUserMessage(latest, trimmedText, nowMs)) {
+          addedUserMessage = {
+            id: randomUUID(),
+            chatId: input.chatId,
+            role: 'user',
+            createdAt: now,
+            text: trimmedText,
+            status: 'completed'
+          }
+          if (latest.messages.length === 0 && latest.title === 'New Mixed Chat') {
+            const cleaned = trimmedText.replace(/\s+/g, ' ')
+            if (cleaned) {
+              latest.title = cleaned.length > 48 ? `${cleaned.slice(0, 48)}…` : cleaned
+            }
+          }
+          latest.messages.push(addedUserMessage)
+        }
+
+        latest.messages.push(assistantMessage)
+      }
+    )
+
+    this.emit({
+      type: 'chat_updated',
+      projectId: session.projectId,
+      chatId: session.id,
+      ...(addedUserMessage ? { message: addedUserMessage } : {}),
+      summary
+    })
+
+    const sparkController = new AbortController()
+    this.activeSparkTurns.set(session.id, sparkController)
+
+    const turnResult = await this.runSparkTurn(
+      session,
+      assistantMessage,
+      sparkController,
+      []
+    )
+    if (turnResult.generationPromise) {
+      await turnResult.generationPromise
+    }
+    return {
+      assistantMessage: turnResult.assistantMessage,
+      generations: turnResult.generations
+    }
   }
 
   private buildHistory(session: MixedChatSession, excludeMessageId: string): ChatMessageInput[] {
@@ -274,8 +752,14 @@ export class MixedChatOrchestrator {
     assistantMessage: MixedChatMessage,
     sparkController: AbortController,
     attachmentAssetIds: string[],
-    reasoningEffort?: ReasoningEffort
-  ): Promise<void> {
+    reasoningEffort?: ReasoningEffort,
+    temperature?: number,
+    maxTokens?: number
+  ): Promise<{
+    assistantMessage: MixedChatMessage
+    generations: MixedGenerationCard[]
+    generationPromise?: Promise<void>
+  }> {
     let pendingGenerations: MixedGenerationCard[] = []
     let sparkCompleted = false
 
@@ -307,6 +791,8 @@ export class MixedChatOrchestrator {
         params: {
           endpoint: 'responses',
           ...(reasoningEffort ? { reasoningEffort } : {}),
+          ...(temperature !== undefined ? { temperature } : {}),
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
           systemPrompt,
           history: priorHistory
         },
@@ -414,20 +900,28 @@ export class MixedChatOrchestrator {
       }
     }
 
+    let generationPromise: Promise<void> | undefined
     if (sparkCompleted && pendingGenerations.length > 0 && !sparkController.signal.aborted) {
       const genTask: GenerationTask = {
         controller: new AbortController(),
         runIds: new Set()
       }
       this.registerGenerationTask(session.id, genTask)
-      void this.runGenerationDagTask(
+      generationPromise = this.runGenerationDagTask(
         session.projectId,
         session.id,
         session.sparkModelId,
         assistantMessage.id,
         pendingGenerations,
-        genTask
+        genTask,
+        reasoningEffort
       )
+    }
+
+    return {
+      assistantMessage,
+      generations: pendingGenerations,
+      generationPromise
     }
   }
 
@@ -437,10 +931,19 @@ export class MixedChatOrchestrator {
     sparkModelId: string,
     messageId: string,
     cards: MixedGenerationCard[],
-    genTask: GenerationTask
+    genTask: GenerationTask,
+    reasoningEffort?: ReasoningEffort
   ): Promise<void> {
     try {
-      await this.executeGenerationDag(projectId, chatId, sparkModelId, messageId, cards, genTask)
+      await this.executeGenerationDag(
+        projectId,
+        chatId,
+        sparkModelId,
+        messageId,
+        cards,
+        genTask,
+        reasoningEffort
+      )
     } finally {
       this.unregisterGenerationTask(chatId, genTask)
     }
@@ -452,7 +955,8 @@ export class MixedChatOrchestrator {
     sparkModelId: string,
     messageId: string,
     cards: MixedGenerationCard[],
-    genTask: GenerationTask
+    genTask: GenerationTask,
+    reasoningEffort?: ReasoningEffort
   ): Promise<void> {
     const cardById = new Map(cards.map((c) => [c.id, c]))
     const pending = new Set(cards.map((c) => c.id))
@@ -506,7 +1010,8 @@ export class MixedChatOrchestrator {
             sparkModelId,
             messageId,
             card,
-            genTask
+            genTask,
+            reasoningEffort
           )
           if (ok) {
             done.add(card.id)
@@ -524,7 +1029,8 @@ export class MixedChatOrchestrator {
     sparkModelId: string,
     messageId: string,
     card: MixedGenerationCard,
-    genTask?: GenerationTask
+    genTask?: GenerationTask,
+    reasoningEffort?: ReasoningEffort
   ): Promise<boolean> {
     const runId = randomUUID()
     card.runId = runId
@@ -593,7 +1099,10 @@ export class MixedChatOrchestrator {
           const reasoningResult = await runReasoning(this.runOrchestrator.httpClient, {
             modelId: reasoningModelId,
             prompt: request.prompt,
-            params: { systemPrompt },
+            params: {
+              systemPrompt,
+              ...(reasoningEffort ? { reasoningEffort } : {})
+            },
             signal: genTask?.controller.signal
           })
 
@@ -665,7 +1174,8 @@ export class MixedChatOrchestrator {
       base.segment = card.params as SegmentParams | undefined
     }
 
-    return base
+    const targetModel = getBuiltinModel(card.modelId)
+    return clampRunRequestParamsForModel(base, targetModel)
   }
 
   private async persistAndEmitGeneration(
@@ -699,6 +1209,8 @@ export class MixedChatOrchestrator {
     answers: Record<string, string | string[]>
     sparkModelId?: string
     reasoningEffort?: ReasoningEffort
+    temperature?: number
+    maxTokens?: number
   }): Promise<MixedChatSession> {
     let summaryLines: string[] = []
     await this.updateSession(input.projectId, input.chatId, (latest) => {
@@ -728,7 +1240,9 @@ export class MixedChatOrchestrator {
       chatId: input.chatId,
       text: answerText,
       ...(input.sparkModelId ? { sparkModelId: input.sparkModelId } : {}),
-      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
+      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
+      ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+      ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {})
     })
   }
 
@@ -744,6 +1258,10 @@ export class MixedChatOrchestrator {
     if (!target || !card) {
       throw new Error(`Generation not found: ${input.generationId}`)
     }
+
+    card.outputAssetIds = []
+    card.progress = undefined
+    card.error = undefined
 
     const genTask: GenerationTask = {
       controller: new AbortController(),

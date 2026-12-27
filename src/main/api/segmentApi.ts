@@ -117,8 +117,10 @@ function extractSegmentsFromResponse(
 
   for (const text of candidateTexts) {
     const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
+    let parsedJson = false
     try {
       const parsed = JSON.parse(cleaned) as unknown
+      parsedJson = true
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           const normalized = normalizeSegmentItem(item, fallbackLabel)
@@ -138,11 +140,68 @@ function extractSegmentsFromResponse(
         }
       }
     } catch {
-      // Non-JSON text output; leave raw attached in payload.
+      // Non-JSON text output; check for SAM 3.1 `<Nf>` special-token output below.
+    }
+
+    if (!parsedJson) {
+      const tokenMatches = text.match(/<\d+f>[\s\S]*?(?=(?:<\d+f>|$))/gi)
+      if (tokenMatches && tokenMatches.length > 0) {
+        for (const chunk of tokenMatches) {
+          const frameMatch = /^<(\d+)f>/i.exec(chunk)
+          const frameIndex = frameMatch ? Number(frameMatch[1]) : undefined
+          const labelMatch = /label\s*[:=]\s*["']?([^"',;\n<\[]+)["']?/i.exec(chunk)
+          const boxMatch = /\[(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\]/.exec(chunk)
+          const bbox: [number, number, number, number] | undefined = boxMatch
+            ? [Number(boxMatch[1]), Number(boxMatch[2]), Number(boxMatch[3]), Number(boxMatch[4])]
+            : undefined
+          segments.push({
+            label: labelMatch ? labelMatch[1].trim() : fallbackLabel,
+            ...(frameIndex !== undefined && Number.isFinite(frameIndex) ? { frameIndex } : {}),
+            ...(bbox ? { bbox } : {})
+          })
+        }
+      }
     }
   }
 
   return segments
+}
+
+async function parseSseJsonResponse(res: Response): Promise<Record<string, unknown>> {
+  const text = await res.text()
+  const lines = text.split(/\r?\n/)
+  const collectedOutput: unknown[] = []
+  const collectedText: string[] = []
+  let finalPayload: Record<string, unknown> | undefined
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) continue
+    const dataStr = trimmed.slice(5).trim()
+    if (!dataStr || dataStr === '[DONE]') continue
+    try {
+      const evt = JSON.parse(dataStr) as Record<string, unknown>
+      if (evt.response && typeof evt.response === 'object') {
+        finalPayload = evt.response as Record<string, unknown>
+      } else if (typeof evt.output_text === 'string') {
+        collectedText.push(evt.output_text)
+      } else if (typeof evt.delta === 'string') {
+        collectedText.push(evt.delta)
+      } else if (Array.isArray(evt.segments) || Array.isArray(evt.detections) || Array.isArray(evt.masks)) {
+        finalPayload = evt
+      } else if (evt.item && typeof evt.item === 'object') {
+        collectedOutput.push(evt.item)
+      }
+    } catch {
+      // Ignore non-JSON SSE lines
+    }
+  }
+
+  if (finalPayload) return finalPayload
+  return {
+    output_text: collectedText.join(''),
+    output: collectedOutput
+  }
 }
 
 export async function runSegmentation(
@@ -172,6 +231,7 @@ export async function runSegmentation(
     Boolean(params.points && params.points.length > 0) ||
     Boolean(params.boxes && params.boxes.length > 0)
 
+  // SAM 3.1 expects a single short noun phrase rather than comma-joined prompts.
   const inputText = hasGeometricPrompts
     ? JSON.stringify({
         text_prompts: textPrompts,
@@ -179,18 +239,15 @@ export async function runSegmentation(
         ...(params.boxes && params.boxes.length > 0 ? { boxes: params.boxes } : {}),
         ...(params.frameCount !== undefined ? { frame_count: params.frameCount } : {})
       })
-    : textPrompts.join(', ')
+    : (textPrompts[0] ?? '')
 
   let mediaPart: Record<string, unknown>
-  if (buffer.byteLength > SEGMENT_FILE_UPLOAD_THRESHOLD_BYTES) {
+  if (asset.modality === 'video' || buffer.byteLength > SEGMENT_FILE_UPLOAD_THRESHOLD_BYTES) {
     const fileId = await uploadFileIfLarge(client, asset, buffer, options.signal)
     mediaPart = { type: 'input_file', file_id: fileId }
   } else {
     const dataUri = `data:${mimeType};base64,${buffer.toString('base64')}`
-    mediaPart =
-      asset.modality === 'image'
-        ? { type: 'input_image', image_url: dataUri }
-        : { type: 'input_file', filename: asset.filename, file_data: dataUri }
+    mediaPart = { type: 'input_image', image_url: dataUri }
   }
 
   const contentParts: Array<Record<string, unknown>> = [
@@ -200,16 +257,35 @@ export async function runSegmentation(
     mediaPart
   ]
 
-  const response = await client.requestJson<Record<string, unknown>>('/responses', {
-    method: 'POST',
-    json: {
-      model: modelId,
-      input: [{ role: 'user', content: contentParts }]
-    },
-    signal: options.signal,
-    timeoutMs: 180_000,
-    onRetry: options.onRetry
-  })
+  const isVideo = asset.modality === 'video'
+  const requestBody: Record<string, unknown> = {
+    model: modelId,
+    input: [{ role: 'user', content: contentParts }],
+    ...(isVideo ? { stream: true } : {})
+  }
+
+  let response: Record<string, unknown>
+  if (isVideo) {
+    const res = await client.request('/responses', {
+      method: 'POST',
+      json: requestBody,
+      signal: options.signal,
+      timeoutMs: 180_000,
+      onRetry: options.onRetry
+    })
+    const contentType = res.headers.get('content-type') || ''
+    response = contentType.includes('text/event-stream')
+      ? await parseSseJsonResponse(res)
+      : ((await res.json()) as Record<string, unknown>)
+  } else {
+    response = await client.requestJson<Record<string, unknown>>('/responses', {
+      method: 'POST',
+      json: requestBody,
+      signal: options.signal,
+      timeoutMs: 180_000,
+      onRetry: options.onRetry
+    })
+  }
 
   const segments = extractSegmentsFromResponse(response, textPrompts[0] ?? 'object')
   const payload: SegmentationOutputPayload = {

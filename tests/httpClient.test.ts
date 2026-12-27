@@ -102,4 +102,68 @@ describe('MetaHttpClient.request', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     expect(onRetry).not.toHaveBeenCalled()
   })
+
+  it('retries transient 503 responses and succeeds', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'service unavailable' } }), { status: 503 })
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    const onRetry = vi.fn()
+    const client = new MetaHttpClient({
+      secretProvider: mockSecretProvider,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      defaultMaxRetries: 2,
+      defaultBaseBackoffMs: 1
+    })
+
+    const res = await client.requestJson<{ ok: boolean }>('/models', { onRetry })
+    expect(res.ok).toBe(true)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(onRetry.mock.calls[0][0].statusCode).toBe(503)
+  })
+
+  it('maps 400 error envelope fields to VALIDATION_ERROR and parses x-ratelimit headers', async () => {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: 'Invalid reasoning_effort',
+            type: 'invalid_request_error',
+            param: 'reasoning_effort',
+            code: 'invalid_value'
+          }
+        }),
+        {
+          status: 400,
+          headers: {
+            'x-ratelimit-limit-requests': '100',
+            'x-ratelimit-remaining-requests': '99'
+          }
+        }
+      )
+    })
+    const onRateLimit = vi.fn()
+    const client = new MetaHttpClient({
+      secretProvider: mockSecretProvider,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      onRateLimit
+    })
+
+    await expect(client.request('/chat/completions')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+      errorType: 'invalid_request_error',
+      errorParam: 'reasoning_effort',
+      errorCode: 'invalid_value'
+    })
+    expect(onRateLimit).toHaveBeenCalledWith({
+      limitRequests: 100,
+      remainingRequests: 99,
+      limitTokens: undefined,
+      remainingTokens: undefined
+    })
+  })
 })

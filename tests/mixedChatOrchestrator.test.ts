@@ -9,7 +9,10 @@ vi.mock('../src/main/api/reasoningApi', () => ({
   runReasoning: (...args: unknown[]) => runReasoningMock(...args)
 }))
 
-import { MixedChatOrchestrator } from '../src/main/mixed/mixedChatOrchestrator'
+import {
+  buildMixedVoiceInstructions,
+  MixedChatOrchestrator
+} from '../src/main/mixed/mixedChatOrchestrator'
 import { MixedChatStore } from '../src/main/mixed/mixedChatStore'
 import type { RunOrchestrator } from '../src/main/runs/runOrchestrator'
 import type { AssetManager } from '../src/main/workspace/assetManager'
@@ -250,5 +253,70 @@ describe('MixedChatOrchestrator background generations', () => {
     await orchestrator.delete('proj-1', chat.id)
     expect(cancelRun).toHaveBeenCalledTimes(1)
     releaseRun()
+  })
+
+  it('appends completed voice turns, emits chat_updated, and builds voice instructions from chat context', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'muse-mixed-voice-'))
+    const fakeProjectManager = {
+      getProjectRoot: (id: string) => (id === 'proj-1' ? tempDir : null)
+    } as unknown as ProjectManager
+    const store = new MixedChatStore(fakeProjectManager)
+
+    const fakeRunOrchestrator = {
+      httpClient: {},
+      onStreamEvent: () => () => undefined,
+      cancelRun: vi.fn()
+    } as unknown as RunOrchestrator
+
+    const fakeAssetManager = {
+      listAssets: vi.fn(async () => []),
+      resolveAssetAbsolutePath: vi.fn()
+    } as unknown as AssetManager
+
+    const orchestrator = new MixedChatOrchestrator({
+      store,
+      runOrchestrator: fakeRunOrchestrator,
+      assetManager: fakeAssetManager
+    })
+
+    const chat = await orchestrator.create({
+      projectId: 'proj-1',
+      systemPrompt: 'Focus on product photography'
+    })
+
+    const events: Array<{ type: string; text?: string; title?: string }> = []
+    orchestrator.onEvent((evt) => {
+      events.push({
+        type: evt.type,
+        text: evt.message?.text,
+        title: evt.summary?.title
+      })
+    })
+
+    await orchestrator.appendVoiceTurn({
+      projectId: 'proj-1',
+      chatId: chat.id,
+      role: 'user',
+      text: 'Let us design a summer campaign'
+    })
+    const updated = await orchestrator.appendVoiceTurn({
+      projectId: 'proj-1',
+      chatId: chat.id,
+      role: 'assistant',
+      text: 'Sure, we can start with bright studio lighting.'
+    })
+
+    expect(updated.title).toBe('Let us design a summer campaign')
+    expect(updated.messages).toHaveLength(2)
+    expect(updated.messages[0].role).toBe('user')
+    expect(updated.messages[1].role).toBe('assistant')
+    expect(updated.messages[1].modelId).toBe('muse-realtime-voice-1.0')
+    expect(events.filter((e) => e.type === 'chat_updated')).toHaveLength(2)
+
+    const instructions = buildMixedVoiceInstructions(updated, [], 'Keep replies under 2 sentences.')
+    expect(instructions).toContain('Focus on product photography')
+    expect(instructions).toContain('User: Let us design a summer campaign')
+    expect(instructions).toContain('Assistant: Sure, we can start with bright studio lighting.')
+    expect(instructions).toContain('Keep replies under 2 sentences.')
   })
 })

@@ -21,7 +21,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultModelId: 'muse-spark-1.3',
   defaultReasoningEffort: 'medium',
   sidebarCollapsed: false,
-  inspectorCollapsed: false
+  inspectorCollapsed: false,
+  hideMixedRealtimeVoiceWarning: false
 }
 
 export class SettingsStore {
@@ -110,6 +111,9 @@ export class SettingsStore {
             : {}),
           ...(patch.inspectorCollapsed !== undefined
             ? { inspectorCollapsed: patch.inspectorCollapsed }
+            : {}),
+          ...(patch.hideMixedRealtimeVoiceWarning !== undefined
+            ? { hideMixedRealtimeVoiceWarning: patch.hideMixedRealtimeVoiceWarning }
             : {}),
           ...(nextCustomPrompts !== undefined ? { customPrompts: nextCustomPrompts } : {})
         }

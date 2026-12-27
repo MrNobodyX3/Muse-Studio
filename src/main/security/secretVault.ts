@@ -292,7 +292,22 @@ export class SecretVault {
     const { keyPath } = await this.getPaths()
     let encrypted: Buffer
     try {
-      encrypted = await readFile(keyPath)
+      encrypted = await withFileLock(keyPath, async () => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await readFile(keyPath)
+          } catch (err) {
+            const isTransient =
+              isErrnoWithCode(err, 'EPERM') ||
+              isErrnoWithCode(err, 'EBUSY') ||
+              isErrnoWithCode(err, 'EACCES')
+            if (!isTransient || attempt >= 5) {
+              throw err
+            }
+            await new Promise((resolve) => setTimeout(resolve, 15 * Math.pow(2, attempt)))
+          }
+        }
+      })
     } catch (err) {
       if (isErrnoWithCode(err, 'ENOENT')) {
         throw new SecretVaultError(

@@ -52,7 +52,7 @@ describe('model parameterCapabilities', () => {
       inputAssetIds: [],
       video: {
         durationSeconds: 60,
-        aspectRatio: '21:9',
+        aspectRatio: '5:4',
         resolution: '4k'
       }
     }

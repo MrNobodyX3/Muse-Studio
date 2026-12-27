@@ -6,7 +6,7 @@ import type {
   ReasoningParams,
   UsageMetrics
 } from '@shared/types'
-import { MetaApiError, MetaHttpClient, type RetryInfo } from './httpClient'
+import { isAbortError, MetaApiError, MetaHttpClient, type RetryInfo } from './httpClient'
 
 export interface ResolvedInputAsset {
   asset: AssetRef
@@ -40,13 +40,15 @@ export interface SseEvent {
 const MAX_INLINE_TEXT_BYTES = 250_000
 const FILE_UPLOAD_THRESHOLD_BYTES = 10 * 1024 * 1024 // 10 MB
 const STREAM_HEADER_TIMEOUT_MS = 60_000
+const STREAM_IDLE_TIMEOUT_MS = 60_000
 
 /**
  * Parses an SSE ReadableStream<Uint8Array>, yielding complete events safely across chunk boundaries.
  */
 export async function* parseSseStream(
   body: ReadableStream<Uint8Array>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS
 ): AsyncGenerator<SseEvent> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8')
@@ -67,13 +69,45 @@ export async function* parseSseStream(
     buffer += normalized.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   }
 
+  const readWithIdleTimeout = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (!idleTimeoutMs || idleTimeoutMs <= 0) {
+      return reader.read()
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new MetaApiError('NETWORK_ERROR', `SSE stream idle timeout after ${idleTimeoutMs}ms.`))
+          }, idleTimeoutMs)
+        })
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
   try {
     while (true) {
       if (signal?.aborted) {
         await reader.cancel().catch(() => undefined)
         throw new MetaApiError('CANCELLED', 'Stream was cancelled.')
       }
-      const { value, done } = await reader.read()
+      let result: ReadableStreamReadResult<Uint8Array>
+      try {
+        result = await readWithIdleTimeout()
+      } catch (err) {
+        if (err instanceof MetaApiError) {
+          await reader.cancel().catch(() => undefined)
+          throw err
+        }
+        if (isAbortError(err) || signal?.aborted) {
+          throw new MetaApiError('CANCELLED', 'Stream was cancelled.')
+        }
+        throw err
+      }
+      const { value, done } = result
       if (done) break
 
       appendNormalized(decoder.decode(value, { stream: true }))
@@ -275,7 +309,7 @@ async function encodeAssetPart(
         ? { type: 'input_file', file_id: fileId }
         : { type: 'file', file: { file_id: fileId } }
     }
-    const format = mimeType.includes('mp3') ? 'mp3' : mimeType.includes('ogg') ? 'ogg' : 'wav'
+    const format = detectAudioFormat(mimeType)
     if (endpoint === 'responses') {
       return {
         type: 'input_audio',
@@ -301,6 +335,17 @@ async function encodeAssetPart(
     return { type: 'input_file', filename: asset.filename, file_data: dataUri }
   }
   return { type: 'video_url', video_url: { url: dataUri } }
+}
+
+function detectAudioFormat(mimeType: string): string {
+  const lower = mimeType.toLowerCase()
+  if (lower.includes('mp3') || lower.includes('mpeg')) return 'mp3'
+  if (lower.includes('ogg')) return 'ogg'
+  if (lower.includes('flac')) return 'flac'
+  if (lower.includes('aac')) return 'aac'
+  if (lower.includes('m4a') || lower.includes('mp4')) return 'm4a'
+  if (lower.includes('webm')) return 'webm'
+  return 'wav'
 }
 
 function normalizeHistory(history?: ChatMessageInput[]): ChatMessageInput[] {
@@ -340,15 +385,23 @@ export async function runChatCompletionsStream(
     stream: true,
     stream_options: { include_usage: true }
   }
+  const extraParams = params as ReasoningParams & Record<string, unknown>
   if (params.reasoningEffort) {
     body.reasoning_effort = params.reasoningEffort
   }
   if (params.maxTokens !== undefined) {
-    body.max_tokens = params.maxTokens
+    body.max_completion_tokens = params.maxTokens
   }
   if (params.temperature !== undefined) {
     body.temperature = params.temperature
   }
+  if (extraParams.topP !== undefined) body.top_p = extraParams.topP
+  if (extraParams.seed !== undefined) body.seed = extraParams.seed
+  if (extraParams.stop !== undefined) body.stop = extraParams.stop
+  if (extraParams.responseFormat !== undefined) body.response_format = extraParams.responseFormat
+  if (extraParams.tools !== undefined) body.tools = extraParams.tools
+  if (extraParams.toolChoice !== undefined) body.tool_choice = extraParams.toolChoice
+  if (extraParams.parallelToolCalls !== undefined) body.parallel_tool_calls = extraParams.parallelToolCalls
 
   const response = await client.request('/chat/completions', {
     method: 'POST',
@@ -360,10 +413,18 @@ export async function runChatCompletionsStream(
   })
 
   if (!response.body) {
-    const fallback = (await response.json()) as {
+    let fallback: {
       id?: string
       choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>
       usage?: Record<string, unknown>
+    }
+    try {
+      fallback = (await response.json()) as typeof fallback
+    } catch (error) {
+      throw new MetaApiError(
+        'API_ERROR',
+        client.redact(`Failed to parse JSON response: ${error instanceof Error ? error.message : String(error)}`)
+      )
     }
     const text = fallback.choices?.[0]?.message?.content ?? ''
     const reasoningText = fallback.choices?.[0]?.message?.reasoning_content ?? ''
@@ -461,6 +522,7 @@ export async function runResponsesStream(
     input: inputItems,
     stream: true
   }
+  const extraParams = params as ReasoningParams & Record<string, unknown>
   if (params.systemPrompt?.trim()) {
     body.instructions = params.systemPrompt.trim()
   }
@@ -473,6 +535,14 @@ export async function runResponsesStream(
   if (params.temperature !== undefined) {
     body.temperature = params.temperature
   }
+  if (extraParams.topP !== undefined) body.top_p = extraParams.topP
+  if (extraParams.seed !== undefined) body.seed = extraParams.seed
+  if (extraParams.stop !== undefined) body.stop = extraParams.stop
+  if (extraParams.responseFormat !== undefined) body.response_format = extraParams.responseFormat
+  if (extraParams.tools !== undefined) body.tools = extraParams.tools
+  if (extraParams.toolChoice !== undefined) body.tool_choice = extraParams.toolChoice
+  if (extraParams.parallelToolCalls !== undefined) body.parallel_tool_calls = extraParams.parallelToolCalls
+  if (extraParams.previousResponseId !== undefined) body.previous_response_id = extraParams.previousResponseId
 
   const response = await client.request('/responses', {
     method: 'POST',
@@ -484,10 +554,18 @@ export async function runResponsesStream(
   })
 
   if (!response.body) {
-    const fallback = (await response.json()) as {
+    let fallback: {
       id?: string
       output_text?: string
       usage?: Record<string, unknown>
+    }
+    try {
+      fallback = (await response.json()) as typeof fallback
+    } catch (error) {
+      throw new MetaApiError(
+        'API_ERROR',
+        client.redact(`Failed to parse JSON response: ${error instanceof Error ? error.message : String(error)}`)
+      )
     }
     const text = fallback.output_text ?? ''
     if (text) options.onTextDelta?.(text)

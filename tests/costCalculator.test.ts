@@ -113,8 +113,8 @@ describe('costCalculator', () => {
       expect(precedence.audioCostUsd).toBe(0.02)
     })
 
-    it('computes SAM 3.1 image and video frame costs', () => {
-      // SAM 3.1: $2.50 / 1K images, $0.20 / 1K video frames
+    it('computes SAM 3.1 image and video frame costs with 50-frame minimum', () => {
+      // SAM 3.1: $2.50 / 1K images, $0.20 / 1K video frames (min 50 frames)
       const breakdown = calculateCostBreakdown('sam-3.1', {
         samImages: 20, // $0.05
         samVideoFrames: 500 // $0.10
@@ -122,6 +122,20 @@ describe('costCalculator', () => {
       expect(breakdown.samImageCostUsd).toBe(0.05)
       expect(breakdown.samVideoCostUsd).toBe(0.1)
       expect(breakdown.totalUsd).toBe(0.15)
+
+      const minFloor = calculateCostBreakdown('sam-3.1', {
+        samVideoFrames: 10 // billed at 50 frames = $0.01
+      })
+      expect(minFloor.samVideoCostUsd).toBe(0.01)
+      expect(minFloor.totalUsd).toBe(0.01)
+    })
+
+    it('computes web_search query cost at $2.50 per 1K queries', () => {
+      const breakdown = calculateCostBreakdown('muse-spark-1.3', {
+        webSearchQueries: 4 // $0.01
+      })
+      expect(breakdown.webSearchCostUsd).toBe(0.01)
+      expect(breakdown.totalUsd).toBe(0.01)
     })
   })
 

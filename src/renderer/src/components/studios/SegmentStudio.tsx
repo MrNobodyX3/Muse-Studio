@@ -57,13 +57,14 @@ export function SegmentStudio() {
     })
   }
 
-  const sourceImage = useMemo(
+  const sourceMedia = useMemo(
     () =>
-      attachedInputs.find((a) => a.modality === 'image') ??
-      assets.find((a) => a.modality === 'image') ??
+      attachedInputs.find((a) => a.modality === 'image' || a.modality === 'video') ??
+      assets.find((a) => a.modality === 'image' || a.modality === 'video') ??
       null,
     [attachedInputs, assets]
   )
+  const isVideoSource = sourceMedia?.modality === 'video'
 
   const segmentRuns = useMemo(
     () =>
@@ -93,7 +94,7 @@ export function SegmentStudio() {
   }
 
   const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
-    if (!sourceImage) return
+    if (!sourceMedia || isVideoSource) return
     const pt = getRelativeCoords(e)
     if (tool === 'box') {
       setDragStart(pt)
@@ -210,8 +211,8 @@ export function SegmentStudio() {
             </div>
           </div>
 
-          {/* Interactive Image Canvas */}
-          {!sourceImage ? (
+          {/* Interactive Image / Video Canvas */}
+          {!sourceMedia ? (
             <div
               className="rounded-xl border border-dashed p-12 text-center space-y-2"
               style={{
@@ -221,11 +222,36 @@ export function SegmentStudio() {
             >
               <Scan className="w-9 h-9 mx-auto" style={{ color: 'var(--text-muted)' }} />
               <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-                Attach an image from References or Outputs to start segmenting
+                Attach an image or video from References or Outputs to start segmenting
               </p>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Hover any image in the left sidebar and click <strong>Use as Input (+)</strong>.
+                Hover any image or video in the left sidebar and click <strong>Use as Input (+)</strong>.
               </p>
+            </div>
+          ) : isVideoSource ? (
+            <div
+              className="relative rounded-xl border overflow-hidden"
+              style={{
+                backgroundColor: 'var(--bg-input)',
+                borderColor: 'var(--border-strong)'
+              }}
+            >
+              <video
+                src={sourceMedia.url}
+                controls
+                className="w-full max-h-[480px] object-contain block mx-auto bg-black"
+              />
+              <div
+                className="px-3 py-1.5 text-[11px] flex items-center justify-between border-t"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                <span className="truncate font-mono">{sourceMedia.filename}</span>
+                <span>Video tracking (SAM 3.1)</span>
+              </div>
             </div>
           ) : (
             <div
@@ -245,8 +271,8 @@ export function SegmentStudio() {
             >
               <img
                 ref={imgRef}
-                src={sourceImage.url}
-                alt={sourceImage.filename}
+                src={sourceMedia.url}
+                alt={sourceMedia.filename}
                 draggable={false}
                 className="w-full max-h-[480px] object-contain block mx-auto"
               />

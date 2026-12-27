@@ -109,7 +109,8 @@ export const IPC_CHANNELS = {
   MIXED_CHAT_SEND: 'mixedChat:send',
   MIXED_CHAT_ANSWER: 'mixedChat:answer',
   MIXED_CHAT_RETRY_GEN: 'mixedChat:retryGeneration',
-  MIXED_CHAT_CANCEL: 'mixedChat:cancel'
+  MIXED_CHAT_CANCEL: 'mixedChat:cancel',
+  MIXED_CHAT_APPEND_VOICE_TURN: 'mixedChat:appendVoiceTurn'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
@@ -251,6 +252,8 @@ export interface MuseApi {
       attachmentAssetIds?: string[]
       sparkModelId?: string
       reasoningEffort?: ReasoningEffort
+      temperature?: number
+      maxTokens?: number
     }): Promise<IpcResult<MixedChatSession>>
     answer(input: {
       projectId: string
@@ -259,6 +262,8 @@ export interface MuseApi {
       answers: Record<string, string | string[]>
       sparkModelId?: string
       reasoningEffort?: ReasoningEffort
+      temperature?: number
+      maxTokens?: number
     }): Promise<IpcResult<MixedChatSession>>
     retryGeneration(input: {
       projectId: string
@@ -267,6 +272,13 @@ export interface MuseApi {
       generationId: string
     }): Promise<IpcResult<MixedChatSession>>
     cancel(input: { projectId: string; chatId: string }): Promise<IpcResult<boolean>>
+    appendVoiceTurn(input: {
+      projectId: string
+      chatId: string
+      role: 'user' | 'assistant'
+      text: string
+      modelId?: string
+    }): Promise<IpcResult<MixedChatSession>>
     onEvent(listener: (event: MixedChatEvent) => void): UnsubscribeFn
   }
 }

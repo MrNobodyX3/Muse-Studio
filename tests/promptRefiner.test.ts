@@ -59,7 +59,7 @@ describe('promptRefiner', () => {
 
       expect(prompt).toContain('Target model: Muse Image 2.0 (muse-image-2.0)')
       expect(prompt).toContain('aspect ratio 16:9')
-      expect(prompt).toContain('User prompt: a cozy cabin')
+      expect(prompt).toContain('User prompt: (provided in user message)')
       expect(prompt).toContain('Reference material: None')
       expect(prompt).toContain('Output ONLY the final refined prompt text itself.')
       expect(prompt).toContain('Here is your prompt:')

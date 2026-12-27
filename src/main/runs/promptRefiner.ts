@@ -81,7 +81,6 @@ export function buildPromptRefinementSystemPrompt(
   const targetModelLine = modelLabel ? `Target model: ${modelLabel}` : ''
   const modelDesc = targetModel?.description ? `Model notes: ${targetModel.description}` : ''
   const studioDetails = buildStudioDetails(studioMode, request, inputAssetCount)
-  const userPrompt = explicitUserPrompt ?? request.prompt ?? ''
   const referenceMaterial =
     inputAssetNames && inputAssetNames.length > 0
       ? `Attached assets: ${inputAssetNames.join(', ')}`
@@ -98,7 +97,7 @@ export function buildPromptRefinementSystemPrompt(
   const promptId = getPromptRefinerIdForStudio(studioMode)
   const { template } = selectPromptTemplate(promptId, customPrompts)
   let rendered = substitutePromptPlaceholders(template, {
-    user_prompt: userPrompt,
+    user_prompt: explicitUserPrompt !== undefined ? explicitUserPrompt : '(provided in user message)',
     reference_material: referenceMaterial,
     modelLabel,
     studioMode

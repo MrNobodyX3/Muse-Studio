@@ -6,6 +6,7 @@ export interface CostBreakdown {
   cachedInputCostUsd: number
   outputCostUsd: number
   reasoningCostUsd: number
+  webSearchCostUsd: number
   imageCostUsd: number
   videoCostUsd: number
   audioCostUsd: number
@@ -19,6 +20,7 @@ const ZERO_BREAKDOWN: CostBreakdown = {
   cachedInputCostUsd: 0,
   outputCostUsd: 0,
   reasoningCostUsd: 0,
+  webSearchCostUsd: 0,
   imageCostUsd: 0,
   videoCostUsd: 0,
   audioCostUsd: 0,
@@ -26,6 +28,9 @@ const ZERO_BREAKDOWN: CostBreakdown = {
   samVideoCostUsd: 0,
   totalUsd: 0
 }
+
+const SAM_MIN_VIDEO_FRAMES = 50
+const WEB_SEARCH_PER_1K_QUERIES_USD = 2.5
 
 /**
  * Rounds a USD value to 8 decimal places to prevent floating-point noise
@@ -76,6 +81,9 @@ export function calculateCostBreakdown(
   // Reasoning tokens always bill at the output token rate.
   const reasoningCostUsd = (reasoningTokens / 1_000_000) * outputRate
 
+  const webSearchQueries = nonNegative(metrics.webSearchQueries)
+  const webSearchCostUsd = (webSearchQueries / 1000) * WEB_SEARCH_PER_1K_QUERIES_USD
+
   const imagesGenerated = nonNegative(metrics.imagesGenerated)
   const imageCostUsd = imagesGenerated * nonNegative(p.perImage)
 
@@ -90,7 +98,9 @@ export function calculateCostBreakdown(
   const audioCostUsd = audioMinutes * nonNegative(p.perAudioMinute)
 
   const samImages = nonNegative(metrics.samImages)
-  const samVideoFrames = nonNegative(metrics.samVideoFrames)
+  const rawSamVideoFrames = nonNegative(metrics.samVideoFrames)
+  const samVideoFrames =
+    rawSamVideoFrames > 0 ? Math.max(SAM_MIN_VIDEO_FRAMES, rawSamVideoFrames) : 0
   const samImageCostUsd = (samImages / 1000) * nonNegative(p.per1KSamImages)
   const samVideoCostUsd = (samVideoFrames / 1000) * nonNegative(p.per1KSamVideoFrames)
 
@@ -99,6 +109,7 @@ export function calculateCostBreakdown(
     cachedInputCostUsd +
     outputCostUsd +
     reasoningCostUsd +
+    webSearchCostUsd +
     imageCostUsd +
     videoCostUsd +
     audioCostUsd +
@@ -110,6 +121,7 @@ export function calculateCostBreakdown(
     cachedInputCostUsd: roundUsd(cachedInputCostUsd),
     outputCostUsd: roundUsd(outputCostUsd),
     reasoningCostUsd: roundUsd(reasoningCostUsd),
+    webSearchCostUsd: roundUsd(webSearchCostUsd),
     imageCostUsd: roundUsd(imageCostUsd),
     videoCostUsd: roundUsd(videoCostUsd),
     audioCostUsd: roundUsd(audioCostUsd),

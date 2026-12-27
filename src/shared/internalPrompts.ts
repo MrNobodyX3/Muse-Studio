@@ -176,7 +176,7 @@ export const MIXED_SPARK_DEFAULT_TEMPLATE = [
   '    {',
   '      "id": "<unique_question_id>",',
   '      "prompt": "<question_text>",',
-  '      "kind": "<single_select | multi_select | text>",',
+  '      "kind": "<single_select | multi_select | free_text>",',
   '      "options": [',
   '        { "id": "<option_id>", "label": "<option_label>", "description": "<optional_description>" }',
   '      ],',

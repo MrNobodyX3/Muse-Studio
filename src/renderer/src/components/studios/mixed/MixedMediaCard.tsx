@@ -35,6 +35,7 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
   const detachInput = useAppStore((s) => s.detachInput)
   const revealAsset = useAppStore((s) => s.revealAsset)
   const retryMixedGeneration = useAppStore((s) => s.retryMixedGeneration)
+  const cancelMixedTurn = useAppStore((s) => s.cancelMixedTurn)
   const startVideoExtend = useAppStore((s) => s.startVideoExtend)
 
   const [lightboxAsset, setLightboxAsset] = useState<AssetRef | null>(null)
@@ -124,6 +125,21 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
               {isActive && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
               {generation.status}
             </span>
+            {isActive && (
+              <button
+                type="button"
+                onClick={() => void cancelMixedTurn()}
+                className="px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--status-error)'
+                }}
+                title="Cancel active generations"
+              >
+                Cancel
+              </button>
+            )}
           </div>
         </div>
 

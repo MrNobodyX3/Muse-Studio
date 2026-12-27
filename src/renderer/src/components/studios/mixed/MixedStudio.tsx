@@ -1,23 +1,31 @@
 import { useMemo, useRef, useState } from 'react'
 import {
+  AlertCircle,
+  AudioLines,
   FileAudio,
   FileCode,
   FileCode2,
   FileText,
   FileVideo,
   Loader2,
+  Mic,
+  MicOff,
   Paperclip,
   Scan,
   Send,
   Sparkles,
   Square,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../../store/useAppStore'
 import { useAutoScrollToBottom } from '../../../hooks/useAutoScrollToBottom'
+import { useMixedRealtimeVoice } from '../../../hooks/useMixedRealtimeVoice'
 import { requestFocusInternalPrompt } from '../../settings/InternalPromptsModal'
 import { MixedMessageBubble } from './MixedMessageBubble'
+import { RealtimeVoiceWarningModal } from './RealtimeVoiceWarningModal'
 
 const STARTER_PROMPTS = [
   {
@@ -74,14 +82,41 @@ export function MixedStudio() {
   const sendMixedMessage = useAppStore((s) => s.sendMixedMessage)
   const cancelMixedTurn = useAppStore((s) => s.cancelMixedTurn)
   const setInternalPromptsModalOpen = useAppStore((s) => s.setInternalPromptsModalOpen)
+  const hideMixedRealtimeVoiceWarning = useAppStore((s) => s.hideMixedRealtimeVoiceWarning)
+  const setHideMixedRealtimeVoiceWarning = useAppStore((s) => s.setHideMixedRealtimeVoiceWarning)
+
+  const {
+    realtimeState,
+    realtimeError,
+    isSessionActive,
+    micMuted,
+    speakerMuted,
+    inputLevel,
+    formattedDuration,
+    estimatedCostUsd,
+    inProgressTranscript,
+    startVoice,
+    stopVoice,
+    dismissVoiceError,
+    toggleMicMute,
+    toggleSpeakerMute
+  } = useMixedRealtimeVoice()
 
   const [draft, setDraft] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [voiceWarningOpen, setVoiceWarningOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const messages = activeMixedChat?.messages ?? []
   const isStreaming = Boolean(mixedStreamingMessageId)
+  const hasActiveGenerations = messages.some((m) =>
+    (m.generations ?? []).some(
+      (g) => g.status === 'queued' || g.status === 'running' || g.status === 'streaming'
+    )
+  )
+  const isCancellable = isStreaming || hasActiveGenerations
   const lastMessage = messages[messages.length - 1]
+  const lastInProgressVoice = inProgressTranscript[inProgressTranscript.length - 1]
 
   const attachedIdSet = useMemo(
     () => new Set(attachedInputs.map((a) => a.id)),
@@ -89,12 +124,19 @@ export function MixedStudio() {
   )
 
   const { containerRef, contentRef } = useAutoScrollToBottom({
-    resetDeps: [activeProject?.id, activeMixedChatId, messages.length, mixedStreamingMessageId],
+    resetDeps: [
+      activeProject?.id,
+      activeMixedChatId,
+      messages.length,
+      mixedStreamingMessageId,
+      inProgressTranscript.length
+    ],
     stickDeps: [
       lastMessage?.text,
       lastMessage?.reasoningText,
       lastMessage?.generations?.length,
-      lastMessage?.questions?.length
+      lastMessage?.questions?.length,
+      lastInProgressVoice?.text
     ]
   })
 
@@ -118,8 +160,28 @@ export function MixedStudio() {
     }
   }
 
+  const handleVoiceButtonClick = () => {
+    if (isSessionActive) {
+      void stopVoice()
+      return
+    }
+    if (hideMixedRealtimeVoiceWarning) {
+      void startVoice()
+    } else {
+      setVoiceWarningOpen(true)
+    }
+  }
+
+  const handleConfirmVoiceWarning = (dontShowAgain: boolean) => {
+    if (dontShowAgain) {
+      void setHideMixedRealtimeVoiceWarning(true)
+    }
+    setVoiceWarningOpen(false)
+    void startVoice()
+  }
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+    <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
       {/* Scrollable Chat Feed */}
       <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
         {!activeProject ? (
@@ -138,7 +200,7 @@ export function MixedStudio() {
             <Loader2 className="w-4 h-4 animate-spin" />
             Loading chat...
           </div>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && inProgressTranscript.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-5 max-w-2xl mx-auto">
             <div className="space-y-2">
               <div
@@ -190,6 +252,54 @@ export function MixedStudio() {
                 isStreaming={msg.id === mixedStreamingMessageId}
               />
             ))}
+
+            {inProgressTranscript.map((line) => {
+              const isUser = line.speaker?.toLowerCase() === 'user'
+              if (isUser) {
+                return (
+                  <div key={line.id} className="flex justify-end">
+                    <div
+                      className="max-w-[82%] rounded-2xl rounded-tr-sm px-4 py-2.5 border space-y-1"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--accent-border)',
+                        opacity: 0.9
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--accent-sky)' }}>
+                        <Mic className="w-3 h-3 animate-pulse" />
+                        <span>Voice · Live</span>
+                      </div>
+                      <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
+                        {line.text}
+                      </p>
+                    </div>
+                  </div>
+                )
+              }
+              return (
+                <div
+                  key={line.id}
+                  className="rounded-xl border p-4 space-y-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--accent-border)',
+                    opacity: 0.92
+                  }}
+                >
+                  <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--accent-sky)' }}>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Spark</span>
+                    <span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
+                      Live Voice
+                    </span>
+                  </div>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
+                    {line.text}
+                  </p>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -351,6 +461,163 @@ export function MixedStudio() {
               </div>
             )}
 
+            {/* Compact Inline Realtime Voice Bar (shown while connecting, connected, or error) */}
+            {realtimeState === 'error' && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs"
+                style={{
+                  backgroundColor: 'var(--status-error-soft)',
+                  borderColor: 'rgba(239, 68, 68, 0.35)',
+                  color: 'var(--status-error)'
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {realtimeError || 'Realtime voice session error.'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleVoiceButtonClick}
+                    className="px-2 py-1 rounded-md text-[11px] font-medium text-white cursor-pointer"
+                    style={{ backgroundColor: 'var(--status-error)' }}
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void dismissVoiceError()}
+                    className="p-1 rounded-md cursor-pointer hover:opacity-80"
+                    title="Dismiss error"
+                    aria-label="Dismiss voice error"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isSessionActive && (
+              <div
+                className="flex items-center justify-between gap-3 rounded-xl border px-3 py-1.5"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--accent-border)'
+                }}
+              >
+                {/* Left: Status + Mic Level + Timer/Cost */}
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {realtimeState === 'connecting' ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        style={{ color: 'var(--status-warning)' }}
+                      />
+                    ) : (
+                      <span
+                        className="w-2 h-2 rounded-full animate-pulse"
+                        style={{ backgroundColor: 'var(--status-success)' }}
+                      />
+                    )}
+                    <span
+                      className="text-xs font-medium"
+                      style={{
+                        color:
+                          realtimeState === 'connected'
+                            ? 'var(--status-success)'
+                            : 'var(--status-warning)'
+                      }}
+                    >
+                      {realtimeState === 'connected' ? 'Live Voice' : 'Connecting...'}
+                    </span>
+                  </div>
+
+                  {/* Mic input level bar */}
+                  <div
+                    className="w-20 h-1.5 rounded-full overflow-hidden shrink-0"
+                    style={{ backgroundColor: 'var(--bg-input)' }}
+                    title="Microphone input level"
+                  >
+                    <div
+                      className="h-full transition-all duration-75 rounded-full"
+                      style={{
+                        width: `${Math.min(100, Math.round(inputLevel * 100))}%`,
+                        backgroundColor: micMuted ? 'var(--text-muted)' : 'var(--accent-sky)'
+                      }}
+                    />
+                  </div>
+
+                  {/* Elapsed timer + Est. cost */}
+                  <div
+                    className="text-[11px] font-mono tabular-nums truncate"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <span style={{ color: 'var(--text-primary)' }}>{formattedDuration}</span>
+                    <span className="mx-1.5" style={{ color: 'var(--text-muted)' }}>·</span>
+                    <span style={{ color: 'var(--accent-sky)' }}>
+                      ${estimatedCostUsd.toFixed(4)}
+                    </span>
+                    <span className="ml-1 hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+                      ($0.02/min)
+                    </span>
+                  </div>
+                </div>
+
+                {/* Right: Mute / Speaker / Stop */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleMicMute}
+                    className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: micMuted ? 'var(--status-error-soft)' : 'var(--bg-input)',
+                      borderColor: micMuted ? 'rgba(239, 68, 68, 0.35)' : 'var(--border-subtle)',
+                      color: micMuted ? 'var(--status-error)' : 'var(--text-secondary)'
+                    }}
+                    title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+                    aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+                  >
+                    {micMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleSpeakerMute}
+                    className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: speakerMuted ? 'var(--status-warning-soft)' : 'var(--bg-input)',
+                      borderColor: speakerMuted
+                        ? 'rgba(245, 158, 11, 0.35)'
+                        : 'var(--border-subtle)',
+                      color: speakerMuted ? 'var(--status-warning)' : 'var(--text-secondary)'
+                    }}
+                    title={speakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+                    aria-label={speakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+                  >
+                    {speakerMuted ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void stopVoice()}
+                    className="h-7 px-2.5 rounded-lg text-[11px] font-medium text-white flex items-center gap-1 cursor-pointer"
+                    style={{ backgroundColor: 'var(--status-error)' }}
+                    title="Stop realtime voice session"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    Stop
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Input Row */}
             <div
               className="flex items-end gap-2 rounded-xl border p-2"
@@ -392,7 +659,31 @@ export function MixedStudio() {
                 style={{ color: 'var(--text-primary)' }}
               />
 
-              {isStreaming ? (
+              <button
+                type="button"
+                onClick={handleVoiceButtonClick}
+                className="h-8 px-2.5 rounded-full border text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: isSessionActive ? 'var(--status-error-soft)' : 'var(--bg-elevated)',
+                  borderColor: isSessionActive ? 'rgba(239, 68, 68, 0.35)' : 'var(--border-subtle)',
+                  color: isSessionActive ? 'var(--status-error)' : 'var(--text-primary)'
+                }}
+                title={isSessionActive ? 'Stop Realtime Voice' : 'Start Realtime Voice ($0.02/min)'}
+                aria-label={isSessionActive ? 'Stop Realtime Voice' : 'Start Realtime Voice'}
+              >
+                {realtimeState === 'connecting' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : isSessionActive ? (
+                  <Square className="w-3 h-3 fill-current" />
+                ) : (
+                  <AudioLines className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} />
+                )}
+                <span className="hidden sm:inline">
+                  {isSessionActive ? 'Stop' : 'Voice'}
+                </span>
+              </button>
+
+              {isCancellable ? (
                 <button
                   type="button"
                   onClick={() => void cancelMixedTurn()}
@@ -418,6 +709,11 @@ export function MixedStudio() {
           </div>
         </div>
       )}
+      <RealtimeVoiceWarningModal
+        open={voiceWarningOpen}
+        onConfirm={handleConfirmVoiceWarning}
+        onCancel={() => setVoiceWarningOpen(false)}
+      />
     </div>
   )
 }

@@ -20,12 +20,14 @@ import type {
   RunStreamEvent,
   UsageMetrics
 } from '@shared/types'
-import { MetaApiError, MetaHttpClient, type RetryInfo } from '../api/httpClient'
+import { isAbortError, MetaApiError, MetaHttpClient, type RetryInfo } from '../api/httpClient'
 import { editImages, generateImages, generateVideoWithPolling } from '../api/mediaApi'
 import { getApiStatus, syncModels, testConnection } from '../api/modelsApi'
 import { type ResolvedInputAsset, runReasoning } from '../api/reasoningApi'
 import { runSegmentation } from '../api/segmentApi'
 import { RealtimeVoiceManager, transcribeBatch } from '../api/voiceApi'
+import { buildMixedVoiceInstructions, buildMixedVoicePreseededHistory } from '../mixed/mixedChatOrchestrator'
+import { MixedChatStore } from '../mixed/mixedChatStore'
 import { calculateCostUsd } from '../pricing/costCalculator'
 import {
   buildPromptRefinementSystemPrompt,
@@ -60,6 +62,8 @@ function outputNaming(
   return { filenamePrefix: suffix ? `${name}-${suffix}` : name, exactName: true }
 }
 
+const MAX_RUNS_PER_PROJECT = 200
+
 export class RunOrchestrator {
   readonly httpClient: MetaHttpClient
   readonly realtimeManager: RealtimeVoiceManager
@@ -72,7 +76,7 @@ export class RunOrchestrator {
   private readonly runsByProject = new Map<string, Map<string, RunRecord>>()
   private readonly realtimeRunMeta = new Map<
     string,
-    { runId: string; projectId: string; modelId: string; outputSubfolder: string }
+    { runId: string; projectId: string; modelId: string; outputSubfolder: string; mixedChatId?: string }
   >()
   private cachedModels = new Map<string, ModelInfo>()
 
@@ -114,6 +118,12 @@ export class RunOrchestrator {
       this.runsByProject.set(record.projectId, bucket)
     }
     bucket.set(record.id, { ...record })
+    if (bucket.size > MAX_RUNS_PER_PROJECT) {
+      const oldestKey = bucket.keys().next().value
+      if (oldestKey !== undefined && oldestKey !== record.id) {
+        bucket.delete(oldestKey)
+      }
+    }
     return record
   }
 
@@ -131,6 +141,12 @@ export class RunOrchestrator {
     }
     if (error instanceof MetaApiError) {
       return error.toPayload()
+    }
+    if (isAbortError(error)) {
+      return {
+        code: 'CANCELLED',
+        message: 'Request was cancelled.'
+      }
     }
     if (
       error instanceof BudgetLimitExceededError ||
@@ -329,13 +345,25 @@ export class RunOrchestrator {
       if (shouldRefinePrompt) {
         const reasoningModelId =
           normalizedRequest.promptWithReasoning?.modelId?.trim() || DEFAULT_MODEL_BY_STUDIO.reasoning
+        const reasoningModel =
+          this.getModelOverride(reasoningModelId) ?? getBuiltinModel(reasoningModelId)
+        const clampedReasoningEffort = normalizedRequest.promptWithReasoning?.reasoningEffort
+          ? clampRunRequestParamsForModel(
+              {
+                ...normalizedRequest,
+                studioMode: 'reasoning',
+                modelId: reasoningModelId,
+                reasoning: { reasoningEffort: normalizedRequest.promptWithReasoning.reasoningEffort }
+              },
+              reasoningModel
+            ).reasoning?.reasoningEffort
+          : undefined
         const settings = this.settingsStore ? await this.settingsStore.get() : undefined
         const systemPrompt = buildPromptRefinementSystemPrompt({
           studioMode: normalizedRequest.studioMode,
           targetModelId: normalizedRequest.modelId,
           targetModel,
           request: normalizedRequest,
-          userPrompt: normalizedRequest.prompt,
           inputAssetCount: inputAssets.length,
           inputAssetNames: inputAssets.map((item) => item.asset.filename),
           customPrompts: settings?.customPrompts
@@ -346,7 +374,7 @@ export class RunOrchestrator {
           prompt: normalizedRequest.prompt,
           params: {
             systemPrompt,
-            reasoningEffort: normalizedRequest.promptWithReasoning?.reasoningEffort
+            reasoningEffort: clampedReasoningEffort
           },
           assets: inputAssets,
           signal: controller.signal,
@@ -421,6 +449,11 @@ export class RunOrchestrator {
           signal: controller.signal,
           onRetry,
           onTextDelta: (delta) => {
+            if (record.status === 'retrying') {
+              record.status = 'streaming'
+              record.updatedAt = new Date().toISOString()
+              this.storeRun(record)
+            }
             textAcc += delta
             record.outputText = textAcc
             this.emit({
@@ -430,6 +463,11 @@ export class RunOrchestrator {
             })
           },
           onReasoningDelta: (delta) => {
+            if (record.status === 'retrying') {
+              record.status = 'streaming'
+              record.updatedAt = new Date().toISOString()
+              this.storeRun(record)
+            }
             reasoningAcc += delta
             record.reasoningText = reasoningAcc
             this.emit({
@@ -748,8 +786,41 @@ export class RunOrchestrator {
   async startRealtime(request: RealtimeStartRequest): Promise<RealtimeStartResult> {
     await this.usageLedger.assertWithinMonthlyBudget()
     const runId = randomUUID()
+    const sessionId = request.sessionId || randomUUID()
     const outputSubfolder = request.outputSubfolder?.trim() || DEFAULT_SUBFOLDER_BY_STUDIO.voice
     const now = new Date().toISOString()
+
+    let instructions = request.instructions?.trim() || undefined
+    let preseededHistory = request.preseededHistory
+    let delegation = request.delegation
+    let delegationInstructions = request.delegationInstructions?.trim() || undefined
+    if (request.mixedChatId) {
+      const mixedStore = new MixedChatStore(this.projectManager)
+      const mixedSession = await mixedStore.get(request.projectId, request.mixedChatId)
+      const assets = await this.assetManager.listAssets(request.projectId).catch(() => [])
+      instructions = buildMixedVoiceInstructions(mixedSession, assets, instructions)
+      if (!preseededHistory && request.mode === 'realtime_voice') {
+        const extracted = buildMixedVoicePreseededHistory(mixedSession)
+        if (extracted.length > 0) {
+          preseededHistory = extracted
+        }
+      }
+      if (request.mode === 'realtime_voice') {
+        delegation = delegation ?? { type: 'CLIENT' }
+        delegationInstructions =
+          delegationInstructions ||
+          'Delegate to the Mixed Spark client whenever the user asks to generate or edit images, generate or extend videos, segment images or videos, perform deep multi-step reasoning/analysis, or work with project assets. Do NOT claim you cannot generate images or videos; delegate those requests to the client.'
+      }
+    }
+
+    const effectiveRequest: RealtimeStartRequest = {
+      ...request,
+      sessionId,
+      ...(instructions ? { instructions } : {}),
+      ...(preseededHistory?.length ? { preseededHistory } : {}),
+      ...(delegation ? { delegation } : {}),
+      ...(delegationInstructions ? { delegationInstructions } : {})
+    }
 
     const record: RunRecord = {
       id: runId,
@@ -767,17 +838,18 @@ export class RunOrchestrator {
     }
     this.storeRun(record)
 
-    const metaKey = request.sessionId || runId
+    const metaKey = sessionId
     this.realtimeRunMeta.set(metaKey, {
       runId,
       projectId: request.projectId,
       modelId: request.modelId,
-      outputSubfolder
+      outputSubfolder,
+      ...(request.mixedChatId ? { mixedChatId: request.mixedChatId } : {})
     })
 
     let result: RealtimeStartResult
     try {
-      result = await this.realtimeManager.startSession(request, runId, outputSubfolder, {
+      result = await this.realtimeManager.startSession(effectiveRequest, runId, outputSubfolder, {
         onState: (state, message) => {
           this.emit({
             runId,
@@ -785,7 +857,7 @@ export class RunOrchestrator {
             studioMode: 'voice',
             type: 'realtime_state',
             timestamp: new Date().toISOString(),
-            sessionId: request.sessionId,
+            sessionId,
             message,
             status: state === 'connected' ? 'streaming' : state === 'connecting' ? 'running' : 'completed'
           })
@@ -797,6 +869,7 @@ export class RunOrchestrator {
             studioMode: 'voice',
             type: 'realtime_transcript',
             timestamp: new Date().toISOString(),
+            sessionId,
             delta: text,
             speaker,
             isFinal
@@ -809,17 +882,48 @@ export class RunOrchestrator {
             studioMode: 'voice',
             type: 'realtime_audio',
             timestamp: new Date().toISOString(),
+            sessionId,
             audioBase64,
             mimeType
           })
         },
+        onInterrupted: () => {
+          this.emit({
+            runId,
+            projectId: request.projectId,
+            studioMode: 'voice',
+            type: 'realtime_interrupted',
+            timestamp: new Date().toISOString(),
+            sessionId
+          })
+        },
+        onDelegation: (delegationId) => {
+          this.emit({
+            runId,
+            projectId: request.projectId,
+            studioMode: 'voice',
+            type: 'realtime_delegation',
+            timestamp: new Date().toISOString(),
+            sessionId,
+            delegationId,
+            ...(request.mixedChatId ? { mixedChatId: request.mixedChatId } : {})
+          })
+        },
         onError: (err) => {
+          const existing = this.getRun(request.projectId, runId)
+          if (existing) {
+            existing.status = 'failed'
+            existing.error = err.toPayload()
+            existing.updatedAt = new Date().toISOString()
+            this.storeRun(existing)
+          }
           this.emit({
             runId,
             projectId: request.projectId,
             studioMode: 'voice',
             type: 'error',
             timestamp: new Date().toISOString(),
+            sessionId,
             error: err.toPayload(),
             message: err.message
           })
@@ -903,7 +1007,9 @@ export class RunOrchestrator {
       }
     }
 
-    record.status = 'completed'
+    if (record.status !== 'failed') {
+      record.status = 'completed'
+    }
     record.durationMs = Math.round(summary.durationSeconds * 1000)
     record.completedAt = new Date().toISOString()
     record.updatedAt = record.completedAt
@@ -917,17 +1023,20 @@ export class RunOrchestrator {
     } catch {
       // Ignore ledger write errors on session close so 'completed' still emits.
     }
-    this.emit({
-      runId: meta.runId,
-      projectId: meta.projectId,
-      studioMode: 'voice',
-      type: 'completed',
-      timestamp: new Date().toISOString(),
-      status: 'completed',
-      usage,
-      costUsd,
-      run: { ...record }
-    })
+    if (record.status === 'completed') {
+      this.emit({
+        runId: meta.runId,
+        projectId: meta.projectId,
+        studioMode: 'voice',
+        type: 'completed',
+        timestamp: new Date().toISOString(),
+        sessionId: summary.sessionId,
+        status: 'completed',
+        usage,
+        costUsd,
+        run: { ...record }
+      })
+    }
   }
 
   sendRealtime(request: RealtimeSendRequest): boolean {

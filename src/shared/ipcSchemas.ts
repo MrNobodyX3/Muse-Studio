@@ -41,7 +41,7 @@ export const ReasoningEffortSchema = z.enum([
   'max'
 ])
 
-export const ReasoningEndpointSchema = z.enum(['chat_completions', 'responses'])
+export const ReasoningEndpointSchema = z.enum(['chat_completions', 'responses', 'messages'])
 
 export const AssetKindSchema = z.enum(['reference', 'output'])
 
@@ -86,7 +86,10 @@ export const IpcErrorCodeSchema = z.enum([
 export const IpcErrorPayloadSchema = z.object({
   code: IpcErrorCodeSchema,
   message: z.string(),
-  statusCode: z.number().int().optional()
+  statusCode: z.number().int().optional(),
+  errorType: z.string().optional(),
+  errorParam: z.string().optional(),
+  errorCode: z.string().optional()
 })
 
 export function createIpcResultSchema<T extends z.ZodTypeAny>(dataSchema: T) {
@@ -299,6 +302,7 @@ export const ModelPricingSchema = z.object({
 export const ReasoningParameterCapabilitiesSchema = z.object({
   endpoints: z.array(ReasoningEndpointSchema),
   reasoningEfforts: z.array(ReasoningEffortSchema).optional(),
+  defaultReasoningEffort: ReasoningEffortSchema.optional(),
   supportsTemperature: z.boolean(),
   minTemperature: z.number().optional(),
   maxTemperature: z.number().optional(),
@@ -315,6 +319,9 @@ export const ImageParameterCapabilitiesSchema = z.object({
   sizes: z.array(z.string()),
   aspectRatios: z.array(z.string()),
   qualities: z.array(z.string()),
+  outputFormats: z.array(z.enum(['webp', 'png', 'jpeg'])).optional(),
+  responseFormats: z.array(z.enum(['b64_json'])).optional(),
+  reasoningStrengths: z.array(z.enum(['low', 'high'])).optional(),
   minCount: z.number().int().positive(),
   maxCount: z.number().int().positive(),
   maxReferenceImages: z.number().int().nonnegative().optional()
@@ -396,6 +403,7 @@ export const UsageMetricsSchema = z.object({
   cachedInputTokens: z.number().nonnegative().optional(),
   outputTokens: z.number().nonnegative().optional(),
   reasoningTokens: z.number().nonnegative().optional(),
+  webSearchQueries: z.number().nonnegative().optional(),
   imagesGenerated: z.number().nonnegative().optional(),
   videoSeconds: z.number().nonnegative().optional(),
   inputVideoSeconds: z.number().nonnegative().optional(),
@@ -491,6 +499,14 @@ export const ReasoningParamsSchema = z.object({
   reasoningEffort: ReasoningEffortSchema.optional(),
   maxTokens: z.number().int().min(1).max(524_288).optional(),
   temperature: z.number().min(0).max(2).optional(),
+  topP: z.number().min(0).max(1).optional(),
+  seed: z.number().int().optional(),
+  stop: z.union([z.string().max(256), z.array(z.string().max(256)).max(16)]).optional(),
+  responseFormat: z.record(z.unknown()).optional(),
+  tools: z.array(z.record(z.unknown())).max(128).optional(),
+  toolChoice: z.union([z.string().max(64), z.record(z.unknown())]).optional(),
+  parallelToolCalls: z.boolean().optional(),
+  previousResponseId: z.string().min(1).max(256).optional(),
   systemPrompt: z.string().max(100_000).optional(),
   history: z.array(ChatMessageInputSchema).max(200).optional()
 })
@@ -500,7 +516,11 @@ export const ImageParamsSchema = z.object({
   size: z.string().max(32).optional(),
   aspectRatio: z.string().max(16).optional(),
   count: z.number().int().min(1).max(10).optional(),
-  quality: z.string().max(32).optional()
+  quality: z.string().max(32).optional(),
+  outputFormat: z.enum(['webp', 'png', 'jpeg']).optional(),
+  responseFormat: z.enum(['b64_json']).optional(),
+  safetyIdentifier: z.string().max(256).optional(),
+  reasoningStrength: z.enum(['low', 'high']).optional()
 })
 
 export const VideoParamsSchema = z.object({
@@ -604,6 +624,11 @@ export const RunsGetInputSchema = z.object({
   runId: z.string().min(1)
 })
 
+const SafeChatIdSchema = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid chat ID')
+
 export const RealtimeStartRequestSchema = z.object({
   projectId: z.string().min(1),
   sessionId: z.string().min(1).max(128).optional(),
@@ -612,12 +637,14 @@ export const RealtimeStartRequestSchema = z.object({
   language: z.string().max(32).optional(),
   delegatedModelId: z.string().max(120).optional(),
   outputSubfolder: z.string().trim().min(1).max(100).optional(),
-  sampleRate: z.number().int().min(8000).max(48000).optional()
+  sampleRate: z.number().int().min(8000).max(48000).optional(),
+  instructions: z.string().max(100_000).optional(),
+  mixedChatId: SafeChatIdSchema.optional()
 })
 
 export const RealtimeSendRequestSchema = z.object({
   sessionId: z.string().min(1).max(128),
-  type: z.enum(['audio_chunk', 'text', 'commit', 'config']),
+  type: z.enum(['audio_chunk', 'text', 'commit', 'config', 'cancel']),
   audioBase64: z.string().max(10_000_000).optional(),
   mimeType: z.string().max(64).optional(),
   text: z.string().max(100_000).optional(),
@@ -665,6 +692,7 @@ export const AppSettingsSchema = z.object({
   defaultReasoningEffort: ReasoningEffortSchema,
   sidebarCollapsed: z.boolean(),
   inspectorCollapsed: z.boolean(),
+  hideMixedRealtimeVoiceWarning: z.boolean().optional().default(false),
   customPrompts: z.record(z.string().min(1), CustomPromptEntrySchema).optional()
 })
 
@@ -676,6 +704,7 @@ export const AppSettingsPatchSchema = z.object({
   defaultReasoningEffort: ReasoningEffortSchema.optional(),
   sidebarCollapsed: z.boolean().optional(),
   inspectorCollapsed: z.boolean().optional(),
+  hideMixedRealtimeVoiceWarning: z.boolean().optional(),
   customPrompts: z.record(z.string().min(1), CustomPromptEntrySchema.nullable()).optional()
 })
 
@@ -821,64 +850,80 @@ export const MuseActionsBlockSchema = z.object({
     .optional()
 })
 
-const SafeChatIdSchema = z
-  .string()
-  .min(1)
-  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid chat ID')
+const SafeProjectIdSchema = z.string().trim().min(1).max(128)
+
+const MixedAnswersSchema = z.record(
+  z.string().min(1).max(128),
+  z.union([z.string().max(10_000), z.array(z.string().max(1_000)).max(50)])
+).refine((obj) => Object.keys(obj).length <= 50, {
+  message: 'Too many answer entries'
+})
 
 export const MixedChatListInputSchema = z.object({
-  projectId: z.string().min(1)
+  projectId: SafeProjectIdSchema
 })
 
 export const MixedChatGetInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema
 })
 
 export const MixedChatCreateInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   title: z.string().trim().min(1).max(200).optional(),
   sparkModelId: z.string().trim().min(1).max(128).optional(),
   systemPrompt: z.string().max(100_000).optional()
 })
 
 export const MixedChatRenameInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema,
   title: z.string().trim().min(1).max(200)
 })
 
 export const MixedChatDeleteInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema
 })
 
 export const MixedChatSendInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema,
   text: z.string().max(500_000),
   attachmentAssetIds: z.array(z.string().min(1)).max(50).optional(),
   sparkModelId: z.string().trim().min(1).max(128).optional(),
-  reasoningEffort: ReasoningEffortSchema.optional()
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  maxTokens: z.number().int().min(1).max(524_288).optional()
 })
 
 export const MixedChatAnswerInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema,
-  messageId: z.string().min(1),
-  answers: z.record(z.union([z.string(), z.array(z.string())])),
+  messageId: z.string().min(1).max(128),
+  answers: MixedAnswersSchema,
   sparkModelId: z.string().trim().min(1).max(128).optional(),
-  reasoningEffort: ReasoningEffortSchema.optional()
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  maxTokens: z.number().int().min(1).max(524_288).optional()
 })
 
 export const MixedChatRetryGenInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema,
-  messageId: z.string().min(1),
-  generationId: z.string().min(1)
+  messageId: z.string().min(1).max(128),
+  generationId: z.string().min(1).max(128)
 })
 
 export const MixedChatCancelInputSchema = z.object({
-  projectId: z.string().min(1),
+  projectId: SafeProjectIdSchema,
   chatId: SafeChatIdSchema
+})
+
+export const MixedChatAppendVoiceTurnInputSchema = z.object({
+  projectId: SafeProjectIdSchema,
+  chatId: SafeChatIdSchema,
+  role: z.enum(['user', 'assistant']),
+  text: z.string().trim().min(1).max(100_000),
+  modelId: z.string().trim().min(1).max(128).optional()
 })

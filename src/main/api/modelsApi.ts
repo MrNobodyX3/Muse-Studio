@@ -27,6 +27,23 @@ function normalizeModelId(rawId: string): string {
   return rawId.startsWith('meta/') ? rawId.slice(5) : rawId
 }
 
+function defaultEndpointsForCapability(capability: ModelCapability): string[] {
+  switch (capability) {
+    case 'image':
+      return ['/v1/images/generations', '/v1/images/edits']
+    case 'video':
+      return ['/v1/videos/generations']
+    case 'segmentation':
+      return ['/v1/segments']
+    case 'voice_realtime':
+      return ['/v1/voice/realtime']
+    case 'voice_asr':
+      return ['/v1/audio/transcriptions']
+    default:
+      return ['/v1/chat/completions', '/v1/responses']
+  }
+}
+
 function inferCapability(modelId: string): { capability: ModelCapability; studioMode: StudioMode } {
   const lower = modelId.toLowerCase()
   if (lower.includes('sam-')) {
@@ -96,7 +113,7 @@ export function mergeModelsWithCatalog(liveEntries: LiveModelEntry[]): ModelInfo
               : inferred.capability === 'segmentation'
                 ? ['mask', 'json']
                 : ['text'],
-        endpoints: [],
+        endpoints: defaultEndpointsForCapability(inferred.capability),
         supportsStreaming: inferred.capability === 'reasoning',
         pricing: {
           unitType: inferred.capability === 'reasoning' ? 'tokens' : 'free',
@@ -113,7 +130,7 @@ export function mergeModelsWithCatalog(liveEntries: LiveModelEntry[]): ModelInfo
     if (seenIds.has(builtin.id)) continue
     result.push({
       ...builtin,
-      availableInApi: builtin.isOpenWeight ? false : builtin.availableInApi
+      availableInApi: false
     })
   }
 
@@ -135,15 +152,35 @@ export async function getApiStatus(
       maxRetries: 0,
       signal
     })
-    const body = await response.json().catch(() => ({})) as { status?: string; message?: string }
+    const body = await response.json().catch(() => ({})) as {
+      status?: string
+      message?: string
+      models?: Record<string, unknown>
+    }
+    const statusText = typeof body.status === 'string' ? body.status : 'ok'
+    const modelsSummary =
+      body.models && typeof body.models === 'object'
+        ? Object.entries(body.models)
+            .map(([id, state]) => `${id}: ${String(state)}`)
+            .join(', ')
+        : ''
+    const rawMessage = typeof body.message === 'string' ? body.message : modelsSummary || undefined
     return {
       ok: response.ok,
-      status: typeof body.status === 'string' ? body.status : 'ok',
+      status: statusText,
       checkedAt,
-      message: typeof body.message === 'string' ? client.redact(body.message) : undefined
+      message: rawMessage ? client.redact(rawMessage) : undefined
     }
   } catch (error) {
     const mapped = mapErrorToMetaApiError(error, client.redact)
+    if (mapped.statusCode === 503) {
+      return {
+        ok: false,
+        status: 'degraded',
+        checkedAt,
+        message: mapped.message
+      }
+    }
     return {
       ok: false,
       status: 'unavailable',

@@ -70,6 +70,8 @@ interface ImagesApiResponse {
 }
 
 const MAX_EDIT_IMAGES = 10
+const MAX_VIDEO_IMAGE_REFS = 20
+const MAX_VIDEO_VIDEO_REFS = 5
 
 const ASPECT_RATIO_TO_SIZE: Record<string, string> = {
   '1:1': '1024x1024',
@@ -78,20 +80,61 @@ const ASPECT_RATIO_TO_SIZE: Record<string, string> = {
   '16:9': '1344x768',
   '9:16': '768x1344',
   '4:3': '1152x896',
-  '3:4': '896x1152'
+  '3:4': '896x1152',
+  '21:9': '1344x576'
 }
 
 /**
  * Meta's image endpoints accept `size` (WIDTHxHEIGHT or "auto") and reject `aspect_ratio`.
- * Maps aspectRatio to a size unless an explicit non-default size was chosen.
+ * Maps aspectRatio (including 4:3, 3:4, 21:9, and auto) to a size unless an explicit
+ * non-default size was chosen.
  */
 export function resolveImageSize(params: ImageParams): string | undefined {
   const size = params.size?.trim()
+  const aspectRatio = params.aspectRatio?.trim()
+  if (aspectRatio === 'auto') {
+    return 'auto'
+  }
   const explicitSize = size && size !== 'auto' && size !== '1024x1024' ? size : undefined
   if (explicitSize) return explicitSize
-  const mapped = params.aspectRatio ? ASPECT_RATIO_TO_SIZE[params.aspectRatio] : undefined
+  const mapped = aspectRatio ? ASPECT_RATIO_TO_SIZE[aspectRatio] : undefined
   if (mapped) return mapped
   return size || undefined
+}
+
+function applyOptionalImageParams(
+  body: Record<string, unknown>,
+  modelId: string,
+  params: ImageParams
+): void {
+  const resolvedSize = resolveImageSize(params)
+  if (resolvedSize) body.size = resolvedSize
+  if (params.count !== undefined) body.n = params.count
+  // muse-image-2.0 ignores/does not support `quality`.
+  if (params.quality && params.quality !== 'auto' && modelId !== 'muse-image-2.0') {
+    body.quality = params.quality
+  }
+  const extra = params as Record<string, unknown>
+  if (typeof extra.output_format === 'string' && extra.output_format) {
+    body.output_format = extra.output_format
+  } else if (typeof extra.outputFormat === 'string' && extra.outputFormat) {
+    body.output_format = extra.outputFormat
+  }
+  if (typeof extra.safety_identifier === 'string' && extra.safety_identifier) {
+    body.safety_identifier = extra.safety_identifier
+  } else if (typeof extra.safetyIdentifier === 'string' && extra.safetyIdentifier) {
+    body.safety_identifier = extra.safetyIdentifier
+  }
+  if (typeof extra.reasoning_strength === 'string' && extra.reasoning_strength) {
+    body.reasoning_strength = extra.reasoning_strength
+  } else if (typeof extra.reasoningStrength === 'string' && extra.reasoningStrength) {
+    body.reasoning_strength = extra.reasoningStrength
+  }
+  if (extra.tool_enablement !== undefined) {
+    body.tool_enablement = extra.tool_enablement
+  } else if (extra.toolEnablement !== undefined) {
+    body.tool_enablement = extra.toolEnablement
+  }
 }
 
 function extensionForMime(mimeType: string): string {
@@ -148,10 +191,7 @@ export async function generateImages(
     prompt: options.prompt,
     response_format: 'b64_json'
   }
-  const resolvedSize = resolveImageSize(params)
-  if (resolvedSize) body.size = resolvedSize
-  if (params.count !== undefined) body.n = params.count
-  if (params.quality && params.quality !== 'auto') body.quality = params.quality
+  applyOptionalImageParams(body, options.modelId, params)
 
   const payload = await client.requestJson<ImagesApiResponse>('/images/generations', {
     method: 'POST',
@@ -185,8 +225,13 @@ export async function editImages(
     return generateImages(client, options)
   }
 
-  const images: Array<{ image_url: string }> = []
+  const images: Array<{ image_url?: string; file_id?: string }> = []
   for (const item of inputImages) {
+    const metaFileId = (item.asset.metadata as Record<string, unknown> | undefined)?.fileId
+    if (typeof metaFileId === 'string' && metaFileId.trim()) {
+      images.push({ file_id: metaFileId.trim() })
+      continue
+    }
     const buffer = await readFile(item.absolutePath)
     const mimeType = item.asset.mimeType || 'image/png'
     images.push({ image_url: `data:${mimeType};base64,${buffer.toString('base64')}` })
@@ -198,10 +243,7 @@ export async function editImages(
     images,
     response_format: 'b64_json'
   }
-  const resolvedSize = resolveImageSize(params)
-  if (resolvedSize) body.size = resolvedSize
-  if (params.count !== undefined) body.n = params.count
-  if (params.quality && params.quality !== 'auto') body.quality = params.quality
+  applyOptionalImageParams(body, options.modelId, params)
 
   const payload = await client.requestJson<ImagesApiResponse>('/images/edits', {
     method: 'POST',
@@ -254,8 +296,19 @@ export async function createVideoJob(
     model: options.modelId,
     prompt: options.prompt
   }
-  if (params.durationSeconds !== undefined) body.duration = params.durationSeconds
+  const extraParams = params as Record<string, unknown>
+  if (extraParams.duration === 'auto') {
+    body.duration = 'auto'
+  } else if (params.durationSeconds !== undefined) {
+    body.duration = params.durationSeconds
+  }
   if (params.aspectRatio) body.ratio = params.aspectRatio
+  if (params.resolution) body.resolution = params.resolution
+  if (typeof extraParams.safety_identifier === 'string' && extraParams.safety_identifier) {
+    body.safety_identifier = extraParams.safety_identifier
+  } else if (typeof extraParams.safetyIdentifier === 'string' && extraParams.safetyIdentifier) {
+    body.safety_identifier = extraParams.safetyIdentifier
+  }
 
   if (inputAssets.length > 0) {
     const imageRefs: Array<{ image_url: string }> = []
@@ -284,6 +337,19 @@ export async function createVideoJob(
       } else {
         imageRefs.push({ image_url: dataUrl })
       }
+    }
+
+    if (imageRefs.length > MAX_VIDEO_IMAGE_REFS) {
+      throw new MetaApiError(
+        'VALIDATION_ERROR',
+        `Video generation supports at most ${MAX_VIDEO_IMAGE_REFS} reference images (received ${imageRefs.length}).`
+      )
+    }
+    if (videoRefs.length > MAX_VIDEO_VIDEO_REFS) {
+      throw new MetaApiError(
+        'VALIDATION_ERROR',
+        `Video generation supports at most ${MAX_VIDEO_VIDEO_REFS} reference videos (received ${videoRefs.length}).`
+      )
     }
 
     if (previousVideo) {
