@@ -69,7 +69,7 @@ export async function* parseSseStream(
     buffer += normalized.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   }
 
-  const readWithIdleTimeout = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+  const readWithIdleTimeout = async (): Promise<{ done: boolean; value?: Uint8Array }> => {
     if (!idleTimeoutMs || idleTimeoutMs <= 0) {
       return reader.read()
     }
@@ -94,7 +94,7 @@ export async function* parseSseStream(
         await reader.cancel().catch(() => undefined)
         throw new MetaApiError('CANCELLED', 'Stream was cancelled.')
       }
-      let result: ReadableStreamReadResult<Uint8Array>
+      let result: { done: boolean; value?: Uint8Array }
       try {
         result = await readWithIdleTimeout()
       } catch (err) {

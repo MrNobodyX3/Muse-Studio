@@ -406,6 +406,121 @@ export function InspectorPanel() {
                 </div>
               )}
 
+              {/* Top P */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <ParamLabel
+                    label="Top P"
+                    tooltip="Nucleus sampling threshold. Lower values restrict token choices to the most probable candidates (default 1.00)."
+                  />
+                  <span className="font-mono tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {(reasoningParams.topP ?? 1.0).toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1.0}
+                  step={0.05}
+                  value={reasoningParams.topP ?? 1.0}
+                  onChange={(e) => updateReasoningParams({ topP: parseFloat(e.target.value) })}
+                  className="w-full"
+                  style={{ accentColor: 'var(--accent-primary)' }}
+                />
+              </div>
+
+              {/* Seed */}
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Seed"
+                  tooltip="Optional integer seed for more reproducible sampling. Leave empty for random sampling."
+                />
+                <input
+                  type="number"
+                  step={1}
+                  placeholder="Random (optional)"
+                  value={reasoningParams.seed ?? ''}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim()
+                    if (raw === '') {
+                      updateReasoningParams({ seed: undefined })
+                    } else {
+                      const parsed = parseInt(raw, 10)
+                      updateReasoningParams({ seed: Number.isNaN(parsed) ? undefined : parsed })
+                    }
+                  }}
+                  className="w-full text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-input)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)'
+                  }}
+                />
+              </div>
+
+              {/* Response Format */}
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Response Format"
+                  tooltip="Auto lets the model respond freely; JSON Object constrains output to valid JSON."
+                />
+                <select
+                  value={
+                    reasoningParams.responseFormat?.type === 'json_object' ? 'json_object' : 'auto'
+                  }
+                  onChange={(e) =>
+                    updateReasoningParams({
+                      responseFormat:
+                        e.target.value === 'json_object' ? { type: 'json_object' } : undefined
+                    })
+                  }
+                  className="w-full text-xs px-2.5 py-1.5 rounded-lg border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-input)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)'
+                  }}
+                >
+                  <option value="auto">Auto</option>
+                  <option value="json_object">JSON Object</option>
+                </select>
+              </div>
+
+              {/* Web Search */}
+              <div className="flex items-center justify-between gap-2 py-0.5">
+                <ParamLabel
+                  label="Web Search"
+                  tooltip="Enables built-in web search via the /v1/responses API (adds { type: 'web_search' } to tools)."
+                />
+                {(() => {
+                  const hasWebSearch = (reasoningParams.tools ?? []).some(
+                    (t) => t?.type === 'web_search'
+                  )
+                  return (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hasWebSearch}
+                      onClick={() => {
+                        const current = reasoningParams.tools ?? []
+                        const next = hasWebSearch
+                          ? current.filter((t) => t?.type !== 'web_search')
+                          : [...current, { type: 'web_search' }]
+                        updateReasoningParams({ tools: next.length > 0 ? next : undefined })
+                      }}
+                      className="text-xs font-medium px-2.5 py-1 rounded-md border cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: hasWebSearch ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                        borderColor: hasWebSearch ? 'var(--accent-border)' : 'var(--border-subtle)',
+                        color: hasWebSearch ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                      }}
+                    >
+                      {hasWebSearch ? 'On' : 'Off'}
+                    </button>
+                  )
+                })()}
+              </div>
+
               {/* Max Tokens */}
               {rCaps?.supportsMaxTokens !== false && (
                 <div className="space-y-1.5">
@@ -618,6 +733,68 @@ export function InspectorPanel() {
                   ))}
                 </select>
               </div>
+
+              {/* Output Format */}
+              <div className="space-y-1.5">
+                <ParamLabel
+                  label="Output Format"
+                  tooltip="Image file format returned by the API."
+                />
+                <select
+                  value={imageParams.outputFormat ?? iCaps?.outputFormats?.[0] ?? 'webp'}
+                  onChange={(e) =>
+                    updateImageParams({
+                      outputFormat: e.target.value as 'webp' | 'png' | 'jpeg'
+                    })
+                  }
+                  className="w-full text-xs uppercase font-mono px-2.5 py-1.5 rounded-lg border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-input)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)'
+                  }}
+                >
+                  {(iCaps?.outputFormats ?? ['webp', 'png', 'jpeg']).map((fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {fmt.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Reasoning Strength */}
+              {iCaps?.reasoningStrengths && iCaps.reasoningStrengths.length > 0 && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Reasoning Strength"
+                    tooltip="Controls how much visual reasoning the image model applies before rendering."
+                  />
+                  <select
+                    value={imageParams.reasoningStrength ?? 'auto'}
+                    onChange={(e) =>
+                      updateImageParams({
+                        reasoningStrength:
+                          e.target.value === 'auto'
+                            ? undefined
+                            : (e.target.value as 'low' | 'high')
+                      })
+                    }
+                    className="w-full text-xs capitalize px-2.5 py-1.5 rounded-lg border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  >
+                    <option value="auto">Auto</option>
+                    {iCaps.reasoningStrengths.map((strength) => (
+                      <option key={strength} value={strength}>
+                        {strength}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
 

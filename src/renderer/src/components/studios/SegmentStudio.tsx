@@ -3,6 +3,8 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
+  Eye,
+  EyeOff,
   Pencil,
   Plus,
   Save,
@@ -15,6 +17,251 @@ import { useAppStore } from '../../store/useAppStore'
 import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
 
 type DrawTool = 'pos_point' | 'neg_point' | 'box'
+
+const OVERLAY_COLORS = [
+  '#38bdf8',
+  '#34d399',
+  '#fbbf24',
+  '#f472b6',
+  '#a78bfa',
+  '#fb7185',
+  '#2dd4bf',
+  '#fb923c'
+]
+
+interface ParsedOverlay {
+  id: string
+  label?: string
+  score?: number
+  color: string
+  box?: { x1: number; y1: number; x2: number; y2: number }
+  points: Array<{ x: number; y: number }>
+  polygons: Array<Array<{ x: number; y: number }>>
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function toFiniteNumber(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+function normalizeCoord(val: number, maxDim: number | null, isPixel: boolean): number {
+  const scaled = isPixel && maxDim && maxDim > 0 ? val / maxDim : val
+  return Math.max(0, Math.min(1, scaled))
+}
+
+function parsePointTuple(raw: unknown): { x: number; y: number } | null {
+  if (Array.isArray(raw) && raw.length >= 2) {
+    const x = toFiniteNumber(raw[0])
+    const y = toFiniteNumber(raw[1])
+    if (x !== null && y !== null) return { x, y }
+  } else if (isRecord(raw)) {
+    const x = toFiniteNumber(raw.x)
+    const y = toFiniteNumber(raw.y)
+    if (x !== null && y !== null) return { x, y }
+  }
+  return null
+}
+
+function parseSegmentationOverlays(
+  outputText: string | undefined,
+  naturalSize: { width: number; height: number } | null
+): ParsedOverlay[] {
+  if (!outputText || !outputText.trim()) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(outputText)
+  } catch {
+    return []
+  }
+
+  let items: unknown[] = []
+  if (Array.isArray(parsed)) {
+    items = parsed
+  } else if (isRecord(parsed)) {
+    const collectionKey = ['segments', 'detections', 'boxes', 'masks'].find((k) =>
+      Array.isArray(parsed[k])
+    )
+    if (collectionKey) {
+      items = parsed[collectionKey] as unknown[]
+    } else if (Array.isArray(parsed.frames) && parsed.frames.length > 0) {
+      const firstFrame = parsed.frames[0]
+      if (isRecord(firstFrame)) {
+        const frameKey = ['segments', 'detections', 'boxes', 'masks'].find((k) =>
+          Array.isArray(firstFrame[k])
+        )
+        if (frameKey) {
+          items = firstFrame[frameKey] as unknown[]
+        }
+      }
+    }
+  }
+
+  if (items.length === 0) return []
+
+  const rawRecords = items.filter(isRecord)
+  let hasPixelCoords = false
+  for (const rec of rawRecords) {
+    const box = rec.box ?? rec.bbox
+    if (Array.isArray(box) && box.some((n) => typeof n === 'number' && n > 1)) {
+      hasPixelCoords = true
+      break
+    }
+    if (isRecord(box)) {
+      const vals = [box.x, box.y, box.width, box.height, box.x1, box.y1, box.x2, box.y2]
+      if (vals.some((n) => typeof n === 'number' && n > 1)) {
+        hasPixelCoords = true
+        break
+      }
+    }
+    if (Array.isArray(rec.points)) {
+      for (const p of rec.points) {
+        const pt = parsePointTuple(p)
+        if (pt && (pt.x > 1 || pt.y > 1)) {
+          hasPixelCoords = true
+          break
+        }
+      }
+    }
+    if (hasPixelCoords) break
+  }
+
+  const nw = naturalSize?.width ?? null
+  const nh = naturalSize?.height ?? null
+
+  const overlays: ParsedOverlay[] = []
+  rawRecords.forEach((rec, idx) => {
+    const color = OVERLAY_COLORS[idx % OVERLAY_COLORS.length]
+    const label =
+      typeof rec.label === 'string'
+        ? rec.label
+        : typeof rec.name === 'string'
+          ? rec.name
+          : typeof rec.class === 'string'
+            ? rec.class
+            : typeof rec.category === 'string'
+              ? rec.category
+              : undefined
+    const score = toFiniteNumber(rec.score ?? rec.confidence) ?? undefined
+
+    let box: ParsedOverlay['box']
+    const rawBox = rec.box ?? rec.bbox
+    if (Array.isArray(rawBox) && rawBox.length >= 4) {
+      const a = toFiniteNumber(rawBox[0])
+      const b = toFiniteNumber(rawBox[1])
+      const c = toFiniteNumber(rawBox[2])
+      const d = toFiniteNumber(rawBox[3])
+      if (a !== null && b !== null && c !== null && d !== null) {
+        const x1 = normalizeCoord(Math.min(a, c), nw, hasPixelCoords)
+        const y1 = normalizeCoord(Math.min(b, d), nh, hasPixelCoords)
+        const x2 = normalizeCoord(Math.max(a, c), nw, hasPixelCoords)
+        const y2 = normalizeCoord(Math.max(b, d), nh, hasPixelCoords)
+        if (x2 > x1 && y2 > y1) {
+          box = { x1, y1, x2, y2 }
+        }
+      }
+    } else if (isRecord(rawBox)) {
+      const x = toFiniteNumber(rawBox.x)
+      const y = toFiniteNumber(rawBox.y)
+      const w = toFiniteNumber(rawBox.width)
+      const h = toFiniteNumber(rawBox.height)
+      const x1Raw = toFiniteNumber(rawBox.x1)
+      const y1Raw = toFiniteNumber(rawBox.y1)
+      const x2Raw = toFiniteNumber(rawBox.x2)
+      const y2Raw = toFiniteNumber(rawBox.y2)
+      if (x !== null && y !== null && w !== null && h !== null) {
+        const x1 = normalizeCoord(x, nw, hasPixelCoords)
+        const y1 = normalizeCoord(y, nh, hasPixelCoords)
+        const x2 = normalizeCoord(x + w, nw, hasPixelCoords)
+        const y2 = normalizeCoord(y + h, nh, hasPixelCoords)
+        if (x2 > x1 && y2 > y1) {
+          box = { x1, y1, x2, y2 }
+        }
+      } else if (x1Raw !== null && y1Raw !== null && x2Raw !== null && y2Raw !== null) {
+        const x1 = normalizeCoord(Math.min(x1Raw, x2Raw), nw, hasPixelCoords)
+        const y1 = normalizeCoord(Math.min(y1Raw, y2Raw), nh, hasPixelCoords)
+        const x2 = normalizeCoord(Math.max(x1Raw, x2Raw), nw, hasPixelCoords)
+        const y2 = normalizeCoord(Math.max(y1Raw, y2Raw), nh, hasPixelCoords)
+        if (x2 > x1 && y2 > y1) {
+          box = { x1, y1, x2, y2 }
+        }
+      }
+    }
+
+    const points: Array<{ x: number; y: number }> = []
+    if (Array.isArray(rec.points)) {
+      for (const rawPt of rec.points) {
+        const pt = parsePointTuple(rawPt)
+        if (pt) {
+          const isPx = hasPixelCoords || pt.x > 1 || pt.y > 1
+          points.push({
+            x: normalizeCoord(pt.x, nw, isPx),
+            y: normalizeCoord(pt.y, nh, isPx)
+          })
+        }
+      }
+    }
+
+    const polygons: Array<Array<{ x: number; y: number }>> = []
+    const rawMask = rec.mask ?? rec.polygon ?? rec.polygons
+    const pushPoly = (arr: unknown[]) => {
+      const pts: Array<{ x: number; y: number }> = []
+      let polyIsPx = hasPixelCoords
+      for (const entry of arr) {
+        const pt = parsePointTuple(entry)
+        if (pt) {
+          if (pt.x > 1 || pt.y > 1) polyIsPx = true
+          pts.push(pt)
+        }
+      }
+      if (pts.length >= 3) {
+        polygons.push(
+          pts.map((pt) => ({
+            x: normalizeCoord(pt.x, nw, polyIsPx),
+            y: normalizeCoord(pt.y, nh, polyIsPx)
+          }))
+        )
+      }
+    }
+
+    if (Array.isArray(rawMask) && rawMask.length > 0) {
+      const first = rawMask[0]
+      if (Array.isArray(first) && Array.isArray(first[0])) {
+        for (const poly of rawMask) {
+          if (Array.isArray(poly)) pushPoly(poly)
+        }
+      } else {
+        pushPoly(rawMask)
+      }
+    } else if (isRecord(rawMask)) {
+      if (Array.isArray(rawMask.polygon)) {
+        pushPoly(rawMask.polygon)
+      } else if (Array.isArray(rawMask.points)) {
+        pushPoly(rawMask.points)
+      } else if (Array.isArray(rawMask.polygons)) {
+        for (const poly of rawMask.polygons) {
+          if (Array.isArray(poly)) pushPoly(poly)
+        }
+      }
+    }
+
+    if (box || points.length > 0 || polygons.length > 0) {
+      overlays.push({
+        id: typeof rec.id === 'string' || typeof rec.id === 'number' ? String(rec.id) : `seg-${idx}`,
+        label,
+        score,
+        color,
+        box,
+        points,
+        polygons
+      })
+    }
+  })
+
+  return overlays
+}
 
 export function SegmentStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
@@ -35,6 +282,8 @@ export function SegmentStudio() {
   const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(() => new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const [showOverlays, setShowOverlays] = useState(true)
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null)
   const renameHandledRef = useRef(false)
   const imgRef = useRef<HTMLImageElement | null>(null)
 
@@ -73,6 +322,19 @@ export function SegmentStudio() {
         .slice()
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [runs]
+  )
+
+  const latestCompletedRun = useMemo(() => {
+    for (let i = segmentRuns.length - 1; i >= 0; i--) {
+      const r = segmentRuns[i]
+      if (r.status === 'completed' && r.outputText) return r
+    }
+    return null
+  }, [segmentRuns])
+
+  const parsedOverlays = useMemo(
+    () => parseSegmentationOverlays(latestCompletedRun?.outputText, naturalSize),
+    [latestCompletedRun, naturalSize]
   )
 
   const { containerRef, contentRef } = useAutoScrollToBottom({
@@ -190,6 +452,21 @@ export function SegmentStudio() {
             </div>
 
             <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+              {parsedOverlays.length > 0 && !isVideoSource && (
+                <button
+                  type="button"
+                  onClick={() => setShowOverlays((v) => !v)}
+                  className="flex items-center gap-1 px-2 py-1 rounded border cursor-pointer font-sans"
+                  style={{
+                    backgroundColor: showOverlays ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor: showOverlays ? 'var(--accent-border)' : 'var(--border-subtle)',
+                    color: showOverlays ? 'var(--accent-sky)' : 'var(--text-secondary)'
+                  }}
+                >
+                  {showOverlays ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  {showOverlays ? 'Show Overlays' : 'Hide Overlays'} ({parsedOverlays.length})
+                </button>
+              )}
               <span style={{ color: 'var(--text-muted)' }}>
                 {points.length} pts · {boxes.length} boxes
               </span>
@@ -274,8 +551,93 @@ export function SegmentStudio() {
                 src={sourceMedia.url}
                 alt={sourceMedia.filename}
                 draggable={false}
+                onLoad={(e) => {
+                  const img = e.currentTarget
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight })
+                  }
+                }}
                 className="w-full max-h-[480px] object-contain block mx-auto"
               />
+
+              {/* SAM 3.1 Segmentation Overlays */}
+              {showOverlays && parsedOverlays.length > 0 && (
+                <>
+                  <svg
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  >
+                    {parsedOverlays.map((ov) => (
+                      <g key={ov.id}>
+                        {ov.polygons.map((poly, pi) => (
+                          <polygon
+                            key={`${ov.id}-poly-${pi}`}
+                            points={poly.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
+                            fill={ov.color}
+                            fillOpacity={0.22}
+                            stroke={ov.color}
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                        {ov.box && (
+                          <rect
+                            x={ov.box.x1 * 100}
+                            y={ov.box.y1 * 100}
+                            width={(ov.box.x2 - ov.box.x1) * 100}
+                            height={(ov.box.y2 - ov.box.y1) * 100}
+                            fill={ov.color}
+                            fillOpacity={0.12}
+                            stroke={ov.color}
+                            strokeWidth={2}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        )}
+                        {ov.points.map((pt, pi) => (
+                          <circle
+                            key={`${ov.id}-pt-${pi}`}
+                            cx={pt.x * 100}
+                            cy={pt.y * 100}
+                            r={1.1}
+                            fill={ov.color}
+                            stroke="#ffffff"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                      </g>
+                    ))}
+                  </svg>
+                  {parsedOverlays.map((ov) => {
+                    if (!ov.label && ov.score === undefined) return null
+                    const anchor = ov.box
+                      ? { x: ov.box.x1, y: ov.box.y1 }
+                      : ov.polygons[0]?.[0] ?? ov.points[0]
+                    if (!anchor) return null
+                    const scoreText =
+                      ov.score !== undefined
+                        ? ov.score <= 1
+                          ? `${Math.round(ov.score * 100)}%`
+                          : `${Math.round(ov.score)}%`
+                        : null
+                    return (
+                      <div
+                        key={`${ov.id}-pill`}
+                        className="absolute pointer-events-none px-1.5 py-0.5 rounded text-[10px] font-semibold leading-tight text-white shadow-sm whitespace-nowrap"
+                        style={{
+                          left: `${Math.min(anchor.x * 100, 92)}%`,
+                          top: `${Math.max(anchor.y * 100 - 4, 0.5)}%`,
+                          backgroundColor: ov.color
+                        }}
+                      >
+                        {ov.label ?? ov.id}
+                        {scoreText ? ` · ${scoreText}` : ''}
+                      </div>
+                    )
+                  })}
+                </>
+              )}
 
               {/* Box Prompt Overlays */}
               {boxes.map((box, i) => (

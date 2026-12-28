@@ -553,6 +553,7 @@ export type RunStreamEventType =
   | 'realtime_audio'
   | 'realtime_state'
   | 'realtime_interrupted'
+  | 'realtime_delegation'
 
 export interface RunStreamEvent {
   runId: string
@@ -581,6 +582,8 @@ export interface RunStreamEvent {
   audioBase64?: string
   mimeType?: string
   sessionId?: string
+  delegationId?: string
+  mixedChatId?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -605,6 +608,8 @@ export interface RealtimeStartRequest {
   instructions?: string
   mixedChatId?: string
   preseededHistory?: RealtimePreseededHistoryItem[]
+  delegation?: boolean | { type: string }
+  delegationInstructions?: string
 }
 
 export interface RealtimeStartResult {
@@ -615,10 +620,11 @@ export interface RealtimeStartResult {
 
 export interface RealtimeSendRequest {
   sessionId: string
-  type: 'audio_chunk' | 'text' | 'commit' | 'config' | 'cancel'
+  type: 'audio_chunk' | 'text' | 'commit' | 'config' | 'cancel' | 'delegation_output'
   audioBase64?: string
   mimeType?: string
   text?: string
+  delegationId?: string
   config?: Record<string, unknown>
 }
 
