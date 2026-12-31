@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AudioLines,
@@ -106,6 +106,22 @@ export function MixedStudio() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [voiceWarningOpen, setVoiceWarningOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const handleMixedReusePrompt = (e: Event) => {
+      const prompt = (e as CustomEvent<{ prompt?: string }>).detail?.prompt
+      if (typeof prompt !== 'string') return
+      setDraft(prompt)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+      })
+    }
+    window.addEventListener('muse:mixed-reuse-prompt', handleMixedReusePrompt)
+    return () => window.removeEventListener('muse:mixed-reuse-prompt', handleMixedReusePrompt)
+  }, [])
 
   const messages = activeMixedChat?.messages ?? []
   const isStreaming = Boolean(mixedStreamingMessageId)

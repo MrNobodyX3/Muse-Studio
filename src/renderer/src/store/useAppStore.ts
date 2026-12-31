@@ -260,6 +260,7 @@ export interface AppStoreState {
   // Actions: Studios, Composer & Output-to-Input Chaining
   setActiveStudio: (studio: StudioMode) => void
   setPrompt: (prompt: string) => void
+  reusePrompt: (text: string, label?: string) => void
   setPromptWithReasoningEnabled: (enabled: boolean) => void
   setPromptReasoningModelId: (modelId: string) => void
   setOutputNameTemplate: (template: string) => void
@@ -1372,6 +1373,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setPrompt: (prompt) => set({ prompt }),
+
+  reusePrompt: (text, label) => {
+    set({ prompt: text })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('muse:focus-composer'))
+    }
+    get().pushToast('info', label ? `Loaded ${label} into composer.` : 'Prompt loaded into composer.')
+  },
 
   setPromptWithReasoningEnabled: (enabled) => set({ promptWithReasoningEnabled: enabled }),
 

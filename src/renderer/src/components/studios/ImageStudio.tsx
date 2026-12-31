@@ -8,12 +8,15 @@ import {
   Maximize2,
   Pencil,
   Plus,
+  RotateCcw,
   Save,
   X
 } from 'lucide-react'
+import { resolveGenerationPrompts } from '@shared/promptRecovery'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
+import { PromptRecoveryBlock } from '../common/PromptRecoveryBlock'
 
 export function ImageStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
@@ -27,6 +30,7 @@ export function ImageStudio() {
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
   const revealAsset = useAppStore((s) => s.revealAsset)
   const renameAsset = useAppStore((s) => s.renameAsset)
+  const reusePrompt = useAppStore((s) => s.reusePrompt)
 
   const [lightboxAsset, setLightboxAsset] = useState<AssetRef | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
@@ -127,7 +131,7 @@ export function ImageStudio() {
                 >
               {imageOutputs.map((asset) => {
                 const run = asset.sourceRunId ? runMap.get(asset.sourceRunId) : undefined
-                const promptText = asset.metadata?.prompt ?? run?.prompt ?? ''
+                const prompts = resolveGenerationPrompts(asset, run)
                 return (
                   <div
                     key={asset.id}
@@ -281,14 +285,7 @@ export function ImageStudio() {
                               outputs/{asset.subfolder}
                             </span>
                           )}
-                          {promptText && (
-                            <p
-                              className="text-xs leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {promptText}
-                            </p>
-                          )}
+                          {prompts.hasAny && <PromptRecoveryBlock {...prompts} compact />}
                           <div className="flex items-center gap-1.5 pt-0.5">
                             <button
                               type="button"
@@ -363,7 +360,10 @@ export function ImageStudio() {
       )}
 
       {/* Lightbox Modal */}
-      {lightboxAsset && (
+      {lightboxAsset && (() => {
+        const lightboxRun = lightboxAsset.sourceRunId ? runMap.get(lightboxAsset.sourceRunId) : undefined
+        const lightboxPrompts = resolveGenerationPrompts(lightboxAsset, lightboxRun)
+        return (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-6"
           style={{ backgroundColor: 'rgba(0,0,0,0.85)' }}
@@ -385,6 +385,24 @@ export function ImageStudio() {
                 {lightboxAsset.filename}
               </span>
               <div className="flex items-center gap-2">
+                {lightboxPrompts.originalPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      reusePrompt(lightboxPrompts.originalPrompt, 'original prompt')
+                      setLightboxAsset(null)
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium border cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent-sky)'
+                    }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reuse Prompt
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -411,12 +429,31 @@ export function ImageStudio() {
               <img
                 src={lightboxAsset.url}
                 alt={lightboxAsset.filename}
-                className="max-w-full max-h-[75vh] object-contain rounded-lg"
+                className="max-w-full max-h-[68vh] object-contain rounded-lg"
               />
             </div>
+            {lightboxPrompts.hasAny && (
+              <div
+                className="px-4 py-3 border-t max-h-44 overflow-y-auto"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)'
+                }}
+              >
+                <PromptRecoveryBlock
+                  {...lightboxPrompts}
+                  compact
+                  onReuse={(text, label) => {
+                    reusePrompt(text, label)
+                    setLightboxAsset(null)
+                  }}
+                />
+              </div>
+            )}
           </div>
         </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

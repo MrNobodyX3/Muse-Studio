@@ -80,4 +80,30 @@ describe('AssetManager output naming & rename', () => {
       }).outputName
     ).toBe('hero-1')
   })
+
+  it('round-trips originalPrompt, enhancedPrompt, promptReasoningModelId, and remoteVideoId', async () => {
+    const originalPrompt = 'A detailed cinematic shot '.repeat(20).trim()
+    const enhancedPrompt = 'Ultra-detailed 35mm film still with dramatic rim lighting '.repeat(12).trim()
+    const saved = await manager.saveOutputBinary({
+      projectId: 'p1',
+      subfolder: 'video',
+      extension: '.mp4',
+      data: Buffer.from('video-bytes'),
+      modality: 'video',
+      metadata: {
+        modelId: 'muse-video-2.0',
+        prompt: enhancedPrompt,
+        originalPrompt,
+        enhancedPrompt,
+        promptReasoningModelId: 'muse-spark-1.3',
+        remoteVideoId: 'job-abc-123'
+      }
+    })
+
+    const listed = await manager.getAsset('p1', saved.id)
+    expect(listed?.metadata?.originalPrompt).toBe(originalPrompt)
+    expect(listed?.metadata?.enhancedPrompt).toBe(enhancedPrompt)
+    expect(listed?.metadata?.promptReasoningModelId).toBe('muse-spark-1.3')
+    expect(listed?.metadata?.remoteVideoId).toBe('job-abc-123')
+  })
 })

@@ -389,4 +389,78 @@ describe('RunOrchestrator prompt chaining', () => {
     expect(failedResult.promptReasoningCostUsd).toBeGreaterThan(0)
     expect(failedResult.costUsd).toBe(failedResult.promptReasoningCostUsd)
   })
+
+  it('injects extend_mode_rules when refining a video extend prompt', () => {
+    const systemPrompt = buildPromptRefinementSystemPrompt({
+      studioMode: 'video',
+      targetModelId: 'muse-video-2.0',
+      request: {
+        projectId: 'proj-1',
+        studioMode: 'video',
+        modelId: 'muse-video-2.0',
+        prompt: 'the camera pulls back to reveal the city',
+        inputAssetIds: ['vid-1'],
+        video: { mode: 'extend', durationSeconds: 8 }
+      },
+      inputAssetCount: 1,
+      inputAssetNames: ['clip.mp4']
+    })
+
+    expect(systemPrompt).toContain('video continuation/extension (previous_video)')
+    expect(systemPrompt).toContain('<extend_mode_rules>')
+    expect(systemPrompt).toContain('Describe ONLY what happens next in the new extension segment')
+  })
+})
+
+import { resolveGenerationPrompts } from '../src/shared/promptRecovery'
+
+describe('resolveGenerationPrompts', () => {
+  it('prefers asset metadata originalPrompt and enhancedPrompt', () => {
+    const resolved = resolveGenerationPrompts({
+      id: 'a1',
+      projectId: 'p1',
+      kind: 'output',
+      modality: 'image',
+      filename: 'img.png',
+      relativePath: 'outputs/images/img.png',
+      mimeType: 'image/png',
+      sizeBytes: 100,
+      sha256: 'abc',
+      createdAt: new Date().toISOString(),
+      url: 'muse-asset://p1/a1',
+      metadata: {
+        originalPrompt: 'cat in space',
+        enhancedPrompt: 'photorealistic tabby cat floating in deep space',
+        promptReasoningModelId: 'muse-spark-1.3'
+      }
+    })
+
+    expect(resolved.originalPrompt).toBe('cat in space')
+    expect(resolved.enhancedPrompt).toBe('photorealistic tabby cat floating in deep space')
+    expect(resolved.enhancerModelId).toBe('muse-spark-1.3')
+    expect(resolved.hasAny).toBe(true)
+  })
+
+  it('falls back to legacy metadata.prompt when originalPrompt is absent', () => {
+    const resolved = resolveGenerationPrompts({
+      id: 'a2',
+      projectId: 'p1',
+      kind: 'output',
+      modality: 'image',
+      filename: 'legacy.png',
+      relativePath: 'outputs/images/legacy.png',
+      mimeType: 'image/png',
+      sizeBytes: 100,
+      sha256: 'def',
+      createdAt: new Date().toISOString(),
+      url: 'muse-asset://p1/a2',
+      metadata: {
+        prompt: 'legacy prompt text'
+      }
+    })
+
+    expect(resolved.originalPrompt).toBe('legacy prompt text')
+    expect(resolved.enhancedPrompt).toBe('')
+    expect(resolved.hasAny).toBe(true)
+  })
 })

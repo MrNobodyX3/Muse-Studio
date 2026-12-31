@@ -325,18 +325,33 @@ export async function createVideoJob(
     const imageRefs: Array<{ image_url: string }> = []
     const videoRefs: Array<{ video_url: string }> = []
     const audioRefs: Array<{ audio_url: string }> = []
-    let previousVideo: { video_url: string } | undefined
+    let previousVideo: { video_id: string } | { video_url: string } | undefined
 
     for (const item of inputAssets) {
+      if (item.asset.modality === 'video') {
+        if (params.mode === 'extend' && !previousVideo && item.asset.id === extendTargetId) {
+          const meta = item.asset.metadata as Record<string, unknown> | undefined
+          const remoteVideoId =
+            typeof meta?.remoteVideoId === 'string' && meta.remoteVideoId.trim()
+              ? meta.remoteVideoId.trim()
+              : typeof meta?.videoId === 'string' && meta.videoId.trim()
+                ? meta.videoId.trim()
+                : null
+          if (remoteVideoId) {
+            previousVideo = { video_id: remoteVideoId }
+          } else {
+            const buffer = await readFile(item.absolutePath)
+            const mimeType = item.asset.mimeType || 'video/mp4'
+            previousVideo = { video_url: `data:${mimeType};base64,${buffer.toString('base64')}` }
+          }
+          continue
+        }
+      }
       const buffer = await readFile(item.absolutePath)
       const mimeType = item.asset.mimeType || 'application/octet-stream'
       const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
       if (item.asset.modality === 'video') {
-        if (params.mode === 'extend' && !previousVideo && item.asset.id === extendTargetId) {
-          previousVideo = { video_url: dataUrl }
-        } else {
-          videoRefs.push({ video_url: dataUrl })
-        }
+        videoRefs.push({ video_url: dataUrl })
       } else if (item.asset.modality === 'audio') {
         audioRefs.push({ audio_url: dataUrl })
       } else {

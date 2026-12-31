@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, ExternalLink, FastForward, Film, Loader2, Pencil, Plus, Save, Video, X } from 'lucide-react'
+import { resolveGenerationPrompts } from '@shared/promptRecovery'
 import type { AssetRef } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
+import { PromptRecoveryBlock } from '../common/PromptRecoveryBlock'
 
 export function VideoStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
@@ -289,11 +291,7 @@ export function VideoStudio() {
 
                       {expandedIds.has(asset.id) && (
                         <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                          {(asset.metadata?.prompt ?? run?.prompt) && (
-                            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                              {asset.metadata?.prompt ?? run?.prompt}
-                            </p>
-                          )}
+                          <PromptRecoveryBlock {...resolveGenerationPrompts(asset, run)} compact />
                           {inputAssets.length > 0 && (
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>

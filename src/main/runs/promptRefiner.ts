@@ -28,6 +28,10 @@ function buildStudioDetails(
       return `Target modality: ${mode}${details ? ` (${details})` : ''}.`
     }
     case 'video': {
+      const mode =
+        request.video?.mode === 'extend'
+          ? 'video continuation/extension (previous_video)'
+          : 'video generation'
       const details = [
         request.video?.durationSeconds ? `${request.video.durationSeconds}s duration` : null,
         request.video?.aspectRatio ? `aspect ratio ${request.video.aspectRatio}` : null,
@@ -35,7 +39,7 @@ function buildStudioDetails(
       ]
         .filter(Boolean)
         .join(', ')
-      return `Target modality: video generation${details ? ` (${details})` : ''}.`
+      return `Target modality: ${mode}${details ? ` (${details})` : ''}.`
     }
     case 'voice': {
       const details = [
@@ -106,6 +110,19 @@ export function buildPromptRefinementSystemPrompt(
   const runtimeFacts = [targetModelLine, modelDesc, studioDetails, attachedAssetsLine].filter(Boolean)
   if (runtimeFacts.length > 0) {
     rendered = `${rendered}\n\n<runtime_context>\n${runtimeFacts.join('\n')}\n</runtime_context>`
+  }
+
+  if (studioMode === 'video' && request.video?.mode === 'extend') {
+    rendered = [
+      rendered,
+      '',
+      '<extend_mode_rules>',
+      'This run extends an existing video via previous_video, which automatically continues from the final frame.',
+      '- Describe ONLY what happens next in the new extension segment (new motion, action, camera movement, environment changes, and audio).',
+      '- Do NOT re-describe, summarize, or re-stage the opening or earlier scenes of the source video.',
+      '- Do NOT output @Video1 for the previous_video extend source; only use @ImageN/@VideoN/@AudioN for additional reference assets.',
+      '</extend_mode_rules>'
+    ].join('\n')
   }
 
   return rendered

@@ -9,6 +9,7 @@ import {
   Maximize2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Scan,
   Sparkles,
   X
@@ -37,6 +38,7 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
   const retryMixedGeneration = useAppStore((s) => s.retryMixedGeneration)
   const cancelMixedTurn = useAppStore((s) => s.cancelMixedTurn)
   const startVideoExtend = useAppStore((s) => s.startVideoExtend)
+  const pushToast = useAppStore((s) => s.pushToast)
 
   const [lightboxAsset, setLightboxAsset] = useState<AssetRef | null>(null)
 
@@ -145,9 +147,33 @@ export function MixedMediaCard({ messageId, generation }: MixedMediaCardProps) {
 
         {/* Prompt */}
         {generation.prompt && (
-          <p className="text-xs leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
-            {generation.prompt}
-          </p>
+          <div className="space-y-1">
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('muse:mixed-reuse-prompt', {
+                      detail: { prompt: generation.prompt }
+                    })
+                  )
+                  pushToast('info', 'Loaded prompt into chat composer.')
+                }}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border cursor-pointer hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--accent-sky)'
+                }}
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                Reuse Prompt
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
+              {generation.prompt}
+            </p>
+          </div>
         )}
 
         {/* Parameter chips */}

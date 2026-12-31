@@ -200,6 +200,7 @@ export const MIXED_SPARK_DEFAULT_TEMPLATE = [
   '',
   '<action_rules>',
   '- Valid generation actions: image_generate, image_edit, video_generate, video_extend, voice_transcribe, segment.',
+  '- For video_extend, write the prompt to describe ONLY what happens next after the final frame of the source video (do not re-describe the earlier clip).',
   '- Generations without dependsOn run in parallel.',
   '- Generations with dependsOn wait for the listed generation IDs to finish and automatically receive their output assets as inputAssetIds.',
   '- Omit the ```muse-actions block when you are only conversing and do not need structured questions or generations.',

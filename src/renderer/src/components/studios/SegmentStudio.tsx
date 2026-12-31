@@ -12,9 +12,11 @@ import {
   SquareDashedMousePointer,
   Trash2
 } from 'lucide-react'
+import { resolveGenerationPrompts } from '@shared/promptRecovery'
 import type { AssetRef, SegmentBoxPrompt, SegmentPointPrompt } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 import { useAutoScrollToBottom } from '../../hooks/useAutoScrollToBottom'
+import { PromptRecoveryBlock } from '../common/PromptRecoveryBlock'
 
 type DrawTool = 'pos_point' | 'neg_point' | 'box'
 
@@ -748,6 +750,9 @@ export function SegmentStudio() {
                         </button>
                       </div>
                     </div>
+                    {expandedRunIds.has(run.id) && (
+                      <PromptRecoveryBlock {...resolveGenerationPrompts(outAssets[0], run)} compact />
+                    )}
                     {expandedRunIds.has(run.id) && run.outputText && (
                       <pre
                         className="text-[11px] font-mono p-2.5 rounded-lg border max-h-48 overflow-auto whitespace-pre-wrap"

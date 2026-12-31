@@ -62,6 +62,25 @@ function outputNaming(
   return { filenamePrefix: suffix ? `${name}-${suffix}` : name, exactName: true }
 }
 
+function buildPromptAssetMetadata(
+  originalPrompt: string,
+  record: Pick<RunRecord, 'refinedPrompt' | 'promptReasoningModelId'>
+): {
+  originalPrompt?: string
+  enhancedPrompt?: string
+  promptReasoningModelId?: string
+} {
+  const trimmedOriginal = originalPrompt.trim()
+  const trimmedEnhanced = record.refinedPrompt?.trim()
+  return {
+    ...(trimmedOriginal ? { originalPrompt: trimmedOriginal } : {}),
+    ...(trimmedEnhanced ? { enhancedPrompt: trimmedEnhanced } : {}),
+    ...(record.promptReasoningModelId
+      ? { promptReasoningModelId: record.promptReasoningModelId }
+      : {})
+  }
+}
+
 const MAX_RUNS_PER_PROJECT = 200
 
 export class RunOrchestrator {
@@ -493,7 +512,8 @@ export class RunOrchestrator {
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
-              prompt: normalizedRequest.prompt.slice(0, 300)
+              prompt: normalizedRequest.prompt,
+              ...buildPromptAssetMetadata(normalizedRequest.prompt, record)
             }
           })
           record.outputAssetIds.push(saved.id)
@@ -535,7 +555,8 @@ export class RunOrchestrator {
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
-              prompt: (img.revisedPrompt ?? effectivePrompt).slice(0, 300)
+              prompt: img.revisedPrompt ?? effectivePrompt,
+              ...buildPromptAssetMetadata(normalizedRequest.prompt, record)
             }
           })
           record.outputAssetIds.push(saved.id)
@@ -588,8 +609,10 @@ export class RunOrchestrator {
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
-            prompt: effectivePrompt.slice(0, 300),
-            durationSec: result.durationSeconds
+            remoteVideoId: result.jobId,
+            prompt: effectivePrompt,
+            durationSec: result.durationSeconds,
+            ...buildPromptAssetMetadata(normalizedRequest.prompt, record)
           }
         })
         record.outputAssetIds.push(saved.id)
@@ -626,7 +649,10 @@ export class RunOrchestrator {
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
-            durationSec: result.durationSeconds
+            durationSec: result.durationSeconds,
+            ...(normalizedRequest.prompt.trim()
+              ? buildPromptAssetMetadata(normalizedRequest.prompt, record)
+              : {})
           }
         })
         record.outputAssetIds.push(savedText.id)
@@ -684,7 +710,8 @@ export class RunOrchestrator {
           sourceRunId: runId,
           metadata: {
             modelId: request.modelId,
-            prompt: effectivePrompt.slice(0, 200)
+            prompt: effectivePrompt,
+            ...buildPromptAssetMetadata(normalizedRequest.prompt, record)
           }
         })
         record.outputAssetIds.push(savedJson.id)
@@ -706,7 +733,8 @@ export class RunOrchestrator {
             sourceRunId: runId,
             metadata: {
               modelId: request.modelId,
-              label: seg.label
+              label: seg.label,
+              ...buildPromptAssetMetadata(normalizedRequest.prompt, record)
             }
           })
           record.outputAssetIds.push(maskAsset.id)

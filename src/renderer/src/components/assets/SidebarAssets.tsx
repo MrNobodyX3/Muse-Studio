@@ -26,8 +26,10 @@ import {
   Upload,
   X
 } from 'lucide-react'
+import { resolveGenerationPrompts } from '@shared/promptRecovery'
 import type { AssetRef, Modality } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
+import { PromptRecoveryBlock } from '../common/PromptRecoveryBlock'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -95,6 +97,7 @@ export function SidebarAssets() {
   const setSelectedAssetId = useAppStore((s) => s.setSelectedAssetId)
   const setActiveSubfolder = useAppStore((s) => s.setActiveSubfolder)
   const attachInput = useAppStore((s) => s.attachInput)
+  const reusePrompt = useAppStore((s) => s.reusePrompt)
 
   const [projectsExpanded, setProjectsExpanded] = useState(true)
   const [showNewProject, setShowNewProject] = useState(false)
@@ -1321,6 +1324,28 @@ export function SidebarAssets() {
                 </div>
               )}
             </div>
+            {(() => {
+              const previewPrompts = resolveGenerationPrompts(previewAsset)
+              if (!previewPrompts.hasAny) return null
+              return (
+                <div
+                  className="px-4 py-3 border-t max-h-48 overflow-y-auto"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)'
+                  }}
+                >
+                  <PromptRecoveryBlock
+                    {...previewPrompts}
+                    compact
+                    onReuse={(text, label) => {
+                      reusePrompt(text, label)
+                      setPreviewAsset(null)
+                    }}
+                  />
+                </div>
+              )
+            })()}
           </div>
         </div>
       )}

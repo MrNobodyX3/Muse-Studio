@@ -112,6 +112,20 @@ export function Composer() {
     }
   }, [])
 
+  useEffect(() => {
+    const handleFocusComposer = () => {
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+        el.scrollIntoView({ block: 'nearest' })
+      })
+    }
+    window.addEventListener('muse:focus-composer', handleFocusComposer)
+    return () => window.removeEventListener('muse:focus-composer', handleFocusComposer)
+  }, [])
+
   const activeModelId = selectedModelByStudio[activeStudio]
   const activeModel = useMemo(
     () => models.find((m) => m.id === activeModelId) ?? getBuiltinModel(activeModelId),
@@ -718,7 +732,7 @@ export function Composer() {
           placeholder={
             activeProject
               ? isVideoExtendMode
-                ? 'Describe what happens next to continue this video... (Ctrl+Enter)'
+                ? 'Describe ONLY what happens next after the final frame to extend this video... (Ctrl+Enter)'
                 : PLACEHOLDER_BY_STUDIO[activeStudio]
               : 'Open a project folder first to run Muse models...'
           }

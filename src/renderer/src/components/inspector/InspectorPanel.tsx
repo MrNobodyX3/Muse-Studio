@@ -16,6 +16,7 @@ import {
 import { estimatePreRunCost } from '@shared/costEstimate'
 import { useAppStore, resolveOutputName } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
+import { PromptRecoveryBlock } from '../common/PromptRecoveryBlock'
 
 function ParamLabel({ label, tooltip }: { label: string; tooltip: string }) {
   return (
@@ -1371,25 +1372,24 @@ export function InspectorPanel() {
                   </span>
                 </div>
               )}
-              {(activeRun.refinedPrompt ??
-                (isRunning && activeRun.id === activeRunId ? activeRefinedPrompt : null)) && (
+              {(activeRun.prompt?.trim() ||
+                activeRun.refinedPrompt ||
+                (isRunning && activeRun.id === activeRunId && activeRefinedPrompt)) && (
                 <div
-                  className="pt-1.5 border-t space-y-1"
+                  className="pt-1.5 border-t"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  <div className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
-                    Refined Prompt
-                  </div>
-                  <p
-                    className="text-[10px] leading-relaxed whitespace-pre-wrap break-words max-h-28 overflow-y-auto rounded p-1.5 border"
-                    style={{
-                      backgroundColor: 'var(--bg-input)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    {activeRun.refinedPrompt ?? activeRefinedPrompt}
-                  </p>
+                  <PromptRecoveryBlock
+                    originalPrompt={activeRun.prompt}
+                    enhancedPrompt={
+                      activeRun.refinedPrompt ??
+                      (isRunning && activeRun.id === activeRunId
+                        ? activeRefinedPrompt ?? undefined
+                        : undefined)
+                    }
+                    enhancerModelId={activeRun.promptReasoningModelId}
+                    compact
+                  />
                 </div>
               )}
               {activeRun.durationMs !== undefined && (

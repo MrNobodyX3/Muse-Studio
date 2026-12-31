@@ -9,6 +9,7 @@ import {
   Copy,
   Loader2,
   Plus,
+  RotateCcw,
   Save,
   Sparkles
 } from 'lucide-react'
@@ -91,6 +92,7 @@ export function ReasoningStudio() {
   const attachInput = useAppStore((s) => s.attachInput)
   const promoteOutputToReference = useAppStore((s) => s.promoteOutputToReference)
   const pushToast = useAppStore((s) => s.pushToast)
+  const reusePrompt = useAppStore((s) => s.reusePrompt)
 
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -291,6 +293,22 @@ export function ReasoningStudio() {
                 )}
                 {copiedId === run.id ? 'Copied' : 'Copy'}
               </button>
+
+              {run.prompt.trim() && (
+                <button
+                  type="button"
+                  onClick={() => reusePrompt(run.prompt, 'original prompt')}
+                  className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent-sky)'
+                  }}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reuse Prompt
+                </button>
+              )}
 
               {primaryOutputAsset && (
                 <>

@@ -163,7 +163,11 @@ export interface AssetMetadata {
   height?: number
   durationSec?: number
   prompt?: string
+  originalPrompt?: string
+  enhancedPrompt?: string
+  promptReasoningModelId?: string
   modelId?: string
+  remoteVideoId?: string
   label?: string
   excerpt?: string
   frameCount?: number
