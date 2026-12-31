@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { ImageParams, UsageMetrics, VideoParams } from '@shared/types'
+import { replaceFilenameMentionsWithVideoTags } from '@shared/videoReferenceTags'
 import { MetaApiError, MetaHttpClient, type RetryInfo } from './httpClient'
 import type { ResolvedInputAsset } from './reasoningApi'
 
@@ -291,10 +292,20 @@ export async function createVideoJob(
   const params = options.params ?? {}
   const inputAssets = options.inputAssets ?? []
 
+  const extendTargetId =
+    params.mode === 'extend'
+      ? params.extendFromAssetId ??
+        inputAssets.find((item) => item.asset.modality === 'video')?.asset.id
+      : undefined
+
   // Meta Model API POST /v1/videos strictly requires application/json (not multipart/form-data).
   const body: Record<string, unknown> = {
     model: options.modelId,
-    prompt: options.prompt
+    prompt: replaceFilenameMentionsWithVideoTags(
+      options.prompt,
+      inputAssets.map((item) => item.asset),
+      extendTargetId
+    )
   }
   const extraParams = params as Record<string, unknown>
   if (extraParams.duration === 'auto') {
@@ -315,12 +326,6 @@ export async function createVideoJob(
     const videoRefs: Array<{ video_url: string }> = []
     const audioRefs: Array<{ audio_url: string }> = []
     let previousVideo: { video_url: string } | undefined
-
-    const extendTargetId =
-      params.mode === 'extend'
-        ? params.extendFromAssetId ??
-          inputAssets.find((item) => item.asset.modality === 'video')?.asset.id
-        : undefined
 
     for (const item of inputAssets) {
       const buffer = await readFile(item.absolutePath)

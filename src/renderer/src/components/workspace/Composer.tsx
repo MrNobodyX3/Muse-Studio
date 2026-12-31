@@ -19,6 +19,7 @@ import {
 import { getPromptRefinerIdForStudio } from '@shared/internalPrompts'
 import { DEFAULT_SUBFOLDER_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
 import type { AssetRef } from '@shared/types'
+import { computeVideoReferenceTags } from '@shared/videoReferenceTags'
 import { estimatePreRunCost } from '../../../../shared/costEstimate'
 import { useAppStore } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
@@ -190,6 +191,14 @@ export function Composer() {
     return attachedInputs.find((a) => a.modality === 'video') ?? null
   }, [isVideoExtendMode, videoParams.extendFromAssetId, attachedInputs])
 
+  const videoReferenceTags = useMemo(
+    () =>
+      activeStudio === 'video'
+        ? computeVideoReferenceTags(attachedInputs, extendSourceAsset?.id)
+        : new Map<string, string>(),
+    [activeStudio, attachedInputs, extendSourceAsset?.id]
+  )
+
   const isBudgetBlocked = Boolean(monthly.limitExceeded)
   const canRun =
     Boolean(activeProject) &&
@@ -225,20 +234,54 @@ export function Composer() {
     setMentionIndex(0)
   }
 
+  const insertTextAtCursor = (snippet: string) => {
+    const el = textareaRef.current
+    const start = el?.selectionStart ?? prompt.length
+    const end = el?.selectionEnd ?? prompt.length
+    const prefix = start > 0 && !/\s$/.test(prompt.slice(0, start)) ? ' ' : ''
+    const insertion = `${prefix}${snippet}`
+    const nextPrompt = prompt.slice(0, start) + insertion + prompt.slice(end)
+    const nextCursor = start + insertion.length
+    setPrompt(nextPrompt)
+    requestAnimationFrame(() => {
+      const target = textareaRef.current
+      if (target) {
+        target.focus()
+        target.setSelectionRange(nextCursor, nextCursor)
+      }
+    })
+  }
+
   const selectMentionAsset = (asset: AssetRef) => {
     if (!mentionState) return
-    const insertion = `@${asset.filename} `
-    const nextPrompt =
-      prompt.slice(0, mentionState.start) + insertion + prompt.slice(mentionState.end)
+    const alreadyAttached = attachedInputs.some((a) => a.id === asset.id)
+    const nextInputs = alreadyAttached ? attachedInputs : [...attachedInputs, asset]
+
+    if (!alreadyAttached) {
+      attachInput(asset)
+    }
+
+    let insertion = ''
+    if (activeStudio === 'video') {
+      const nextExtendId =
+        isVideoExtendMode && !extendSourceAsset && asset.modality === 'video'
+          ? asset.id
+          : extendSourceAsset?.id
+      const tag = computeVideoReferenceTags(nextInputs, nextExtendId).get(asset.id)
+      if (tag) {
+        insertion = `${tag} `
+      }
+    }
+
+    const before = prompt.slice(0, mentionState.start)
+    const after = prompt.slice(mentionState.end)
+    const trimmedAfter = !insertion && before.endsWith(' ') && after.startsWith(' ') ? after.slice(1) : after
+    const nextPrompt = before + insertion + trimmedAfter
     const nextCursor = mentionState.start + insertion.length
 
     setPrompt(nextPrompt)
     setMentionState(null)
     setMentionIndex(0)
-
-    if (!attachedInputs.some((a) => a.id === asset.id)) {
-      attachInput(asset)
-    }
 
     requestAnimationFrame(() => {
       const el = textareaRef.current
@@ -386,15 +429,22 @@ export function Composer() {
                     Extend Source
                   </span>
                 ) : activeStudio === 'video' ? (
-                  <span
-                    className="text-[9px] uppercase px-1 rounded shrink-0"
-                    style={{
-                      backgroundColor: 'var(--bg-hover)',
-                      color: 'var(--text-muted)'
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const tag = videoReferenceTags.get(asset.id)
+                      if (tag) insertTextAtCursor(`${tag} `)
                     }}
+                    className="text-[9px] font-mono font-semibold px-1 rounded shrink-0 cursor-pointer hover:opacity-85"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-sky)'
+                    }}
+                    title={`Click to insert ${videoReferenceTags.get(asset.id) ?? 'reference tag'} into prompt`}
                   >
-                    Ref
-                  </span>
+                    {videoReferenceTags.get(asset.id) ?? 'Ref'}
+                  </button>
                 ) : (
                   <span
                     className="text-[9px] uppercase px-1 rounded shrink-0"
