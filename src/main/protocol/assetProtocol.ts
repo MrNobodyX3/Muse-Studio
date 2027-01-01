@@ -94,7 +94,8 @@ export function registerAssetProtocolHandler(assetManager: AssetManager): void {
         'Content-Type': contentType,
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*'
       }
       if (normalizedMime === 'text/html' || normalizedMime === 'image/svg+xml') {
         baseHeaders['Content-Security-Policy'] = 'sandbox'

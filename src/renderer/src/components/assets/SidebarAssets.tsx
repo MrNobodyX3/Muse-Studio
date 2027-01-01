@@ -30,6 +30,7 @@ import { resolveGenerationPrompts } from '@shared/promptRecovery'
 import type { AssetRef, Modality } from '@shared/types'
 import { useAppStore } from '../../store/useAppStore'
 import { PromptRecoveryBlock } from '../common/PromptRecoveryBlock'
+import { VideoThumbnail } from '../common/VideoThumbnail'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -368,6 +369,15 @@ export function SidebarAssets() {
               alt={asset.filename}
               className="w-full h-full object-cover"
               loading="lazy"
+            />
+          ) : asset.modality === 'video' ? (
+            <VideoThumbnail
+              src={asset.url}
+              cacheKey={asset.sha256 || asset.url}
+              alt={asset.filename}
+              className="w-full h-full object-cover"
+              iconClassName="w-4 h-4"
+              showBadge
             />
           ) : (
             <ModalityIcon modality={asset.modality} className="w-4 h-4" />

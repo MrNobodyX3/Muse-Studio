@@ -712,28 +712,30 @@ export function InspectorPanel() {
               </div>
 
               {/* Quality */}
-              <div className="space-y-1.5">
-                <ParamLabel
-                  label="Quality"
-                  tooltip="Rendering detail level supported by the selected image model."
-                />
-                <select
-                  value={imageParams.quality ?? iCaps?.qualities[0] ?? 'auto'}
-                  onChange={(e) => updateImageParams({ quality: e.target.value })}
-                  className="w-full text-xs capitalize px-2.5 py-1.5 rounded-lg border outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-input)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)'
-                  }}
-                >
-                  {(iCaps?.qualities ?? ['auto', 'standard', 'high']).map((q) => (
-                    <option key={q} value={q}>
-                      {q}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {(iCaps?.qualities?.length ?? 0) > 0 && (
+                <div className="space-y-1.5">
+                  <ParamLabel
+                    label="Quality"
+                    tooltip="Rendering detail level supported by the selected image model."
+                  />
+                  <select
+                    value={imageParams.quality ?? iCaps?.qualities[0] ?? 'auto'}
+                    onChange={(e) => updateImageParams({ quality: e.target.value })}
+                    className="w-full text-xs capitalize px-2.5 py-1.5 rounded-lg border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-input)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)'
+                    }}
+                  >
+                    {(iCaps?.qualities ?? []).map((q) => (
+                      <option key={q} value={q}>
+                        {q}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Output Format */}
               <div className="space-y-1.5">

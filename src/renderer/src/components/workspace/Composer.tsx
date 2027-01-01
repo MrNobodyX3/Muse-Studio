@@ -19,11 +19,17 @@ import {
 import { getPromptRefinerIdForStudio } from '@shared/internalPrompts'
 import { DEFAULT_SUBFOLDER_BY_STUDIO, getBuiltinModel } from '@shared/modelCatalog'
 import type { AssetRef } from '@shared/types'
-import { computeVideoReferenceTags } from '@shared/videoReferenceTags'
+import {
+  computeVideoReferenceTags,
+  removeAllReferencesFromPrompt,
+  removeReferenceFromPrompt
+} from '@shared/videoReferenceTags'
 import { estimatePreRunCost } from '../../../../shared/costEstimate'
 import { useAppStore } from '../../store/useAppStore'
 import { InfoTooltip } from '../common/InfoTooltip'
+import { VideoThumbnail } from '../common/VideoThumbnail'
 import { requestFocusInternalPrompt } from '../settings/InternalPromptsModal'
+import { PromptTokenEditor, type PromptTokenEditorHandle } from './PromptTokenEditor'
 
 const PLACEHOLDER_BY_STUDIO = {
   reasoning: 'Ask Muse, analyze attached references/outputs, or write code... (Ctrl+Enter to run)',
@@ -44,9 +50,18 @@ function ChipIcon({ asset }: { asset: AssetRef }) {
       />
     )
   }
+  if (asset.modality === 'video') {
+    return (
+      <VideoThumbnail
+        src={asset.url}
+        cacheKey={asset.sha256 || asset.url}
+        alt={asset.filename}
+        className="w-5 h-5 rounded object-cover shrink-0"
+        iconClassName="w-3.5 h-3.5 shrink-0"
+      />
+    )
+  }
   switch (asset.modality) {
-    case 'video':
-      return <FileVideo className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-streaming)' }} />
     case 'audio':
       return <FileAudio className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-warning)' }} />
     case 'pdf':
@@ -103,7 +118,7 @@ export function Composer() {
     query: string
   } | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const editorRef = useRef<PromptTokenEditorHandle | null>(null)
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -115,10 +130,11 @@ export function Composer() {
   useEffect(() => {
     const handleFocusComposer = () => {
       requestAnimationFrame(() => {
-        const el = textareaRef.current
+        const el = editorRef.current
         if (!el) return
         el.focus()
-        el.setSelectionRange(el.value.length, el.value.length)
+        const len = useAppStore.getState().prompt.length
+        el.setSelectionRange(len, len)
         el.scrollIntoView({ block: 'nearest' })
       })
     }
@@ -154,6 +170,12 @@ export function Composer() {
     [models, effectiveReasoningModelId]
   )
 
+  const isPromptCostSensitive =
+    activeStudio === 'reasoning' ||
+    activeStudio === 'mixed' ||
+    (showPromptWithReasoning && promptWithReasoningEnabled)
+  const costPromptText = isPromptCostSensitive ? prompt : ''
+
   const costEstimate = useMemo(
     () =>
       estimatePreRunCost({
@@ -164,7 +186,7 @@ export function Composer() {
         imageParams,
         segmentParams,
         voiceParams,
-        promptText: prompt,
+        promptText: costPromptText,
         promptWithReasoning: showPromptWithReasoning && promptWithReasoningEnabled,
         refinementModel
       }),
@@ -176,7 +198,7 @@ export function Composer() {
       imageParams,
       segmentParams,
       voiceParams,
-      prompt,
+      costPromptText,
       showPromptWithReasoning,
       promptWithReasoningEnabled,
       refinementModel
@@ -212,6 +234,53 @@ export function Composer() {
         : new Map<string, string>(),
     [activeStudio, attachedInputs, extendSourceAsset?.id]
   )
+
+  const tagToAsset = useMemo(() => {
+    const map = new Map<string, AssetRef>()
+    if (activeStudio !== 'video') return map
+    for (const asset of attachedInputs) {
+      const tag = videoReferenceTags.get(asset.id)
+      if (tag) map.set(tag, asset)
+    }
+    return map
+  }, [activeStudio, attachedInputs, videoReferenceTags])
+
+  const handleDetachInput = (assetId: string) => {
+    setMentionState(null)
+    if (activeStudio === 'video') {
+      const nextPrompt = removeReferenceFromPrompt(
+        prompt,
+        assetId,
+        attachedInputs,
+        extendSourceAsset?.id
+      )
+      if (nextPrompt !== prompt) {
+        setPrompt(nextPrompt)
+      }
+    }
+    detachInput(assetId)
+    if (isVideoExtendMode && extendSourceAsset?.id === assetId) {
+      updateVideoParams({ mode: 'generate', extendFromAssetId: undefined })
+    }
+  }
+
+  const handleClearAllInputs = () => {
+    setMentionState(null)
+    if (activeStudio === 'video') {
+      const nextPrompt = removeAllReferencesFromPrompt(
+        prompt,
+        attachedInputs,
+        extendSourceAsset?.id
+      )
+      if (nextPrompt !== prompt) {
+        setPrompt(nextPrompt)
+      }
+    }
+    clearAttachedInputs()
+    if (isVideoExtendMode) {
+      updateVideoParams({ mode: 'generate', extendFromAssetId: undefined })
+    }
+  }
 
   const isBudgetBlocked = Boolean(monthly.limitExceeded)
   const canRun =
@@ -249,16 +318,17 @@ export function Composer() {
   }
 
   const insertTextAtCursor = (snippet: string) => {
-    const el = textareaRef.current
-    const start = el?.selectionStart ?? prompt.length
-    const end = el?.selectionEnd ?? prompt.length
+    const el = editorRef.current
+    const range = el?.getSelectionRange() ?? { start: prompt.length, end: prompt.length }
+    const start = range.start
+    const end = range.end
     const prefix = start > 0 && !/\s$/.test(prompt.slice(0, start)) ? ' ' : ''
     const insertion = `${prefix}${snippet}`
     const nextPrompt = prompt.slice(0, start) + insertion + prompt.slice(end)
     const nextCursor = start + insertion.length
     setPrompt(nextPrompt)
     requestAnimationFrame(() => {
-      const target = textareaRef.current
+      const target = editorRef.current
       if (target) {
         target.focus()
         target.setSelectionRange(nextCursor, nextCursor)
@@ -298,7 +368,7 @@ export function Composer() {
     setMentionIndex(0)
 
     requestAnimationFrame(() => {
-      const el = textareaRef.current
+      const el = editorRef.current
       if (el) {
         el.focus()
         el.setSelectionRange(nextCursor, nextCursor)
@@ -312,7 +382,7 @@ export function Composer() {
     await executeRun()
   }
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (mentionState && filteredMentionAssets.length > 0 && !(e.ctrlKey || e.metaKey)) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -476,10 +546,7 @@ export function Composer() {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation()
-                    detachInput(asset.id)
-                    if (isExtendSource) {
-                      updateVideoParams({ mode: 'generate', extendFromAssetId: undefined })
-                    }
+                    handleDetachInput(asset.id)
                   }}
                   className="p-0.5 rounded hover:opacity-80 cursor-pointer shrink-0"
                   style={{ color: 'var(--text-muted)' }}
@@ -493,7 +560,7 @@ export function Composer() {
           {attachedInputs.length > 1 && (
             <button
               type="button"
-              onClick={clearAttachedInputs}
+              onClick={handleClearAllInputs}
               className="text-[10px] px-1.5 py-0.5 rounded cursor-pointer hover:underline"
               style={{ color: 'var(--text-muted)' }}
             >
@@ -695,25 +762,17 @@ export function Composer() {
           </div>
         )}
 
-        <textarea
-          ref={textareaRef}
+        <PromptTokenEditor
+          ref={editorRef}
           value={prompt}
-          onChange={(e) => {
-            setPrompt(e.target.value)
-            updateMentionFromInput(e.target.value, e.target.selectionStart)
+          tagToAsset={tagToAsset}
+          onChange={(nextValue, cursor) => {
+            setPrompt(nextValue)
+            updateMentionFromInput(nextValue, cursor)
           }}
-          onClick={(e) => updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)}
-          onKeyUp={(e) => {
-            if (
-              e.key !== 'ArrowUp' &&
-              e.key !== 'ArrowDown' &&
-              e.key !== 'Enter' &&
-              e.key !== 'Tab' &&
-              e.key !== 'Escape'
-            ) {
-              updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)
-            }
-          }}
+          onCursorChange={(cursor) => updateMentionFromInput(prompt, cursor)}
+          onRemoveReference={handleDetachInput}
+          onSelectAsset={setSelectedAssetId}
           onFocus={() => {
             if (blurTimerRef.current) {
               clearTimeout(blurTimerRef.current)
@@ -728,7 +787,6 @@ export function Composer() {
             }, 120)
           }}
           onKeyDown={handleKeyDown}
-          rows={2}
           placeholder={
             activeProject
               ? isVideoExtendMode
@@ -737,8 +795,6 @@ export function Composer() {
               : 'Open a project folder first to run Muse models...'
           }
           disabled={!activeProject}
-          className="w-full bg-transparent px-3.5 pt-2.5 pb-1.5 text-sm outline-none resize-none max-h-40"
-          style={{ color: 'var(--text-primary)' }}
         />
 
         {/* Controls Footer */}

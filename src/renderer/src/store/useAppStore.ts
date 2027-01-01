@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { removeReferenceFromPrompt } from '@shared/videoReferenceTags'
 import {
   BUILTIN_MODEL_CATALOG,
   DEFAULT_MODEL_BY_STUDIO,
@@ -1337,11 +1338,35 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (!pid || !window.muse) return false
     const res = await window.muse.assets.delete({ projectId: pid, assetId })
     if (res.ok) {
-      set((s) => ({
-        assets: s.assets.filter((a) => a.id !== assetId),
-        attachedInputs: s.attachedInputs.filter((a) => a.id !== assetId),
-        selectedAssetId: s.selectedAssetId === assetId ? null : s.selectedAssetId
-      }))
+      set((s) => {
+        const wasAttached = s.attachedInputs.some((a) => a.id === assetId)
+        const extendSourceId =
+          s.videoParams.mode === 'extend'
+            ? s.videoParams.extendFromAssetId ??
+              s.attachedInputs.find((a) => a.modality === 'video')?.id
+            : undefined
+        const nextPrompt =
+          wasAttached && s.activeStudio === 'video'
+            ? removeReferenceFromPrompt(s.prompt, assetId, s.attachedInputs, extendSourceId)
+            : s.prompt
+        const shouldResetExtend = s.videoParams.mode === 'extend' && extendSourceId === assetId
+
+        return {
+          assets: s.assets.filter((a) => a.id !== assetId),
+          attachedInputs: s.attachedInputs.filter((a) => a.id !== assetId),
+          selectedAssetId: s.selectedAssetId === assetId ? null : s.selectedAssetId,
+          prompt: nextPrompt,
+          ...(shouldResetExtend
+            ? {
+                videoParams: {
+                  ...s.videoParams,
+                  mode: 'generate' as const,
+                  extendFromAssetId: undefined
+                }
+              }
+            : {})
+        }
+      })
       get().pushToast('info', 'Asset deleted.')
       return true
     }

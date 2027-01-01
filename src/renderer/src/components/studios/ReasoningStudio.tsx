@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -79,13 +79,259 @@ function ReasoningDrawer({
   )
 }
 
+interface ReasoningRunCardProps {
+  run: RunRecord
+  inputAssets: AssetRef[]
+  primaryOutputAsset?: AssetRef
+  isActiveStream: boolean
+  feedLayout: 'list' | 'gallery' | 'mosaic'
+  copied: boolean
+  onCopy: (id: string, text: string) => void
+  onAttachInput: (asset: AssetRef) => void
+  onPromoteOutput: (assetId: string) => void
+  onReusePrompt: (text: string, label?: string) => void
+}
+
+function ActiveReasoningBody({ run }: { run: RunRecord }) {
+  const activeStreamText = useAppStore((s) => s.activeStreamText)
+  const activeStreamReasoning = useAppStore((s) => s.activeStreamReasoning)
+  const displayText = activeStreamText || run.outputText || ''
+  const displayReasoning = activeStreamReasoning || run.reasoningText || ''
+
+  return (
+    <>
+      <ReasoningDrawer
+        text={displayReasoning}
+        isStreaming={!displayText}
+        defaultOpen={true}
+      />
+      {displayText ? (
+        <div className="muse-markdown">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayText}</ReactMarkdown>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 text-xs py-2" style={{ color: 'var(--text-muted)' }}>
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          Waiting for model output...
+        </div>
+      )}
+    </>
+  )
+}
+
+const ReasoningRunCard = memo(function ReasoningRunCard({
+  run,
+  inputAssets,
+  primaryOutputAsset,
+  isActiveStream,
+  feedLayout,
+  copied,
+  onCopy,
+  onAttachInput,
+  onPromoteOutput,
+  onReusePrompt
+}: ReasoningRunCardProps) {
+  const displayText = run.outputText || ''
+  const displayReasoning = run.reasoningText || ''
+
+  return (
+    <div
+      className={`space-y-3 ${feedLayout === 'mosaic' ? 'break-inside-avoid mb-4' : ''}`}
+    >
+      {/* User Prompt Bubble */}
+      <div className="flex justify-end">
+        <div
+          className="max-w-[82%] rounded-2xl rounded-tr-sm px-4 py-2.5 border space-y-2"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)'
+          }}
+        >
+          {inputAssets.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {inputAssets.map((asset) => (
+                <span
+                  key={asset.id}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border"
+                  style={{
+                    backgroundColor: 'var(--bg-hover)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)'
+                  }}
+                >
+                  {asset.modality === 'image' && (
+                    <img src={asset.url} alt="" className="w-3.5 h-3.5 rounded object-cover" />
+                  )}
+                  {asset.filename}
+                </span>
+              ))}
+            </div>
+          )}
+          <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
+            {run.prompt || '(No text prompt)'}
+          </p>
+        </div>
+      </div>
+
+      {/* Assistant Response Card */}
+      <div
+        className="rounded-xl border p-4 space-y-2"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: isActiveStream ? 'var(--accent-border)' : 'var(--border-subtle)'
+        }}
+      >
+        {/* Meta Header */}
+        <div className="flex items-center justify-between gap-2 pb-1">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} />
+            <span className="text-xs font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {run.modelId}
+            </span>
+            {isActiveStream && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded-full flex items-center gap-1"
+                style={{
+                  backgroundColor: 'var(--status-streaming-soft)',
+                  color: 'var(--status-streaming)'
+                }}
+              >
+                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                Streaming
+              </span>
+            )}
+            {run.status === 'failed' && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded-full"
+                style={{
+                  backgroundColor: 'var(--status-error-soft)',
+                  color: 'var(--status-error)'
+                }}
+              >
+                Failed
+              </span>
+            )}
+          </div>
+          <div
+            className="flex items-center gap-2 text-[10px] font-mono tabular-nums"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {run.usage?.outputTokens !== undefined && (
+              <span>{run.usage.outputTokens.toLocaleString()} out</span>
+            )}
+            {run.costUsd !== undefined && (
+              <span style={{ color: 'var(--status-success)' }}>{formatCost(run.costUsd)}</span>
+            )}
+          </div>
+        </div>
+
+        {isActiveStream ? (
+          <ActiveReasoningBody run={run} />
+        ) : (
+          <>
+            <ReasoningDrawer
+              text={displayReasoning}
+              isStreaming={false}
+              defaultOpen={false}
+            />
+            {displayText ? (
+              <div className="muse-markdown">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayText}</ReactMarkdown>
+              </div>
+            ) : run.error ? (
+              <p className="text-xs" style={{ color: 'var(--status-error)' }}>
+                {run.error.message}
+              </p>
+            ) : (
+              <p className="text-xs italic" style={{ color: 'var(--text-muted)' }}>
+                (Empty response)
+              </p>
+            )}
+          </>
+        )}
+
+        {/* Output Action Bar */}
+        {(displayText || primaryOutputAsset) && !isActiveStream && (
+          <div
+            className="flex items-center gap-1.5 pt-2.5 mt-2 border-t flex-wrap"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <button
+              type="button"
+              onClick={() => onCopy(run.id, displayText)}
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border cursor-pointer transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)'
+              }}
+            >
+              {copied ? (
+                <Check className="w-3 h-3" style={{ color: 'var(--status-success)' }} />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+
+            {run.prompt.trim() && (
+              <button
+                type="button"
+                onClick={() => onReusePrompt(run.prompt, 'original prompt')}
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--accent-sky)'
+                }}
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reuse Prompt
+              </button>
+            )}
+
+            {primaryOutputAsset && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onAttachInput(primaryOutputAsset)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent-sky)'
+                  }}
+                >
+                  <Plus className="w-3 h-3" />
+                  Use as Input
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPromoteOutput(primaryOutputAsset.id)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)'
+                  }}
+                >
+                  <Save className="w-3 h-3" />
+                  Save to References
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+})
+
 export function ReasoningStudio() {
   const activeProject = useAppStore((s) => s.activeProject)
   const runs = useAppStore((s) => s.runs)
   const assets = useAppStore((s) => s.assets)
   const activeRunId = useAppStore((s) => s.activeRunId)
-  const activeStreamText = useAppStore((s) => s.activeStreamText)
-  const activeStreamReasoning = useAppStore((s) => s.activeStreamReasoning)
   const isRunning = useAppStore((s) => s.isRunning)
   const feedLayout = useAppStore((s) => s.feedLayout)
 
@@ -120,30 +366,38 @@ export function ReasoningStudio() {
 
   const { containerRef, contentRef } = useAutoScrollToBottom({
     resetDeps: [activeProject?.id, reasoningRuns.length, activeRunId],
-    stickDeps: [activeStreamText, activeStreamReasoning, isRunning, feedLayout]
+    stickDeps: [isRunning, feedLayout]
   })
 
-  const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopiedId(id)
-      pushToast('success', 'Copied response to clipboard.')
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => {
-        setCopiedId(null)
-        copyTimerRef.current = null
-      }, 1800)
-    } catch {
-      pushToast('error', 'Failed to copy text.')
-    }
-  }
+  const handleCopy = useCallback(
+    (id: string, text: string) => {
+      void (async () => {
+        try {
+          await navigator.clipboard.writeText(text)
+          setCopiedId(id)
+          pushToast('success', 'Copied response to clipboard.')
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+          copyTimerRef.current = setTimeout(() => {
+            setCopiedId(null)
+            copyTimerRef.current = null
+          }, 1800)
+        } catch {
+          pushToast('error', 'Failed to copy text.')
+        }
+      })()
+    },
+    [pushToast]
+  )
+
+  const handlePromoteOutput = useCallback(
+    (assetId: string) => {
+      void promoteOutputToReference(assetId)
+    },
+    [promoteOutputToReference]
+  )
 
   const renderRunTurn = (run: RunRecord) => {
     const isActiveStream = isRunning && run.id === activeRunId
-    const displayText = isActiveStream ? activeStreamText || run.outputText || '' : run.outputText || ''
-    const displayReasoning = isActiveStream
-      ? activeStreamReasoning || run.reasoningText || ''
-      : run.reasoningText || ''
     const inputAssets = run.inputAssetIds
       .map((id) => assetMap.get(id))
       .filter((a): a is AssetRef => Boolean(a))
@@ -152,198 +406,19 @@ export function ReasoningStudio() {
       .find((a): a is AssetRef => Boolean(a))
 
     return (
-      <div
+      <ReasoningRunCard
         key={run.id}
-        className={`space-y-3 ${feedLayout === 'mosaic' ? 'break-inside-avoid mb-4' : ''}`}
-      >
-        {/* User Prompt Bubble */}
-        <div className="flex justify-end">
-          <div
-            className="max-w-[82%] rounded-2xl rounded-tr-sm px-4 py-2.5 border space-y-2"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)'
-            }}
-          >
-            {inputAssets.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {inputAssets.map((asset) => (
-                  <span
-                    key={asset.id}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border"
-                    style={{
-                      backgroundColor: 'var(--bg-hover)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    {asset.modality === 'image' && (
-                      <img src={asset.url} alt="" className="w-3.5 h-3.5 rounded object-cover" />
-                    )}
-                    {asset.filename}
-                  </span>
-                ))}
-              </div>
-            )}
-            <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>
-              {run.prompt || '(No text prompt)'}
-            </p>
-          </div>
-        </div>
-
-        {/* Assistant Response Card */}
-        <div
-          className="rounded-xl border p-4 space-y-2"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: isActiveStream ? 'var(--accent-border)' : 'var(--border-subtle)'
-          }}
-        >
-          {/* Meta Header */}
-          <div className="flex items-center justify-between gap-2 pb-1">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} />
-              <span className="text-xs font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {run.modelId}
-              </span>
-              {isActiveStream && (
-                <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full flex items-center gap-1"
-                  style={{
-                    backgroundColor: 'var(--status-streaming-soft)',
-                    color: 'var(--status-streaming)'
-                  }}
-                >
-                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                  Streaming
-                </span>
-              )}
-              {run.status === 'failed' && (
-                <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--status-error-soft)',
-                    color: 'var(--status-error)'
-                  }}
-                >
-                  Failed
-                </span>
-              )}
-            </div>
-            <div
-              className="flex items-center gap-2 text-[10px] font-mono tabular-nums"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {run.usage?.outputTokens !== undefined && (
-                <span>{run.usage.outputTokens.toLocaleString()} out</span>
-              )}
-              {run.costUsd !== undefined && (
-                <span style={{ color: 'var(--status-success)' }}>{formatCost(run.costUsd)}</span>
-              )}
-            </div>
-          </div>
-
-          {/* Collapsible Reasoning Drawer */}
-          <ReasoningDrawer
-            text={displayReasoning}
-            isStreaming={isActiveStream && !displayText}
-            defaultOpen={isActiveStream}
-          />
-
-          {/* Rendered Markdown Response */}
-          {displayText ? (
-            <div className="muse-markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayText}</ReactMarkdown>
-            </div>
-          ) : run.error ? (
-            <p className="text-xs" style={{ color: 'var(--status-error)' }}>
-              {run.error.message}
-            </p>
-          ) : isActiveStream ? (
-            <div className="flex items-center gap-2 text-xs py-2" style={{ color: 'var(--text-muted)' }}>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Waiting for model output...
-            </div>
-          ) : (
-            <p className="text-xs italic" style={{ color: 'var(--text-muted)' }}>
-              (Empty response)
-            </p>
-          )}
-
-          {/* Output Action Bar */}
-          {(displayText || primaryOutputAsset) && !isActiveStream && (
-            <div
-              className="flex items-center gap-1.5 pt-2.5 mt-2 border-t flex-wrap"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              <button
-                type="button"
-                onClick={() => void handleCopy(run.id, displayText)}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-secondary)'
-                }}
-              >
-                {copiedId === run.id ? (
-                  <Check className="w-3 h-3" style={{ color: 'var(--status-success)' }} />
-                ) : (
-                  <Copy className="w-3 h-3" />
-                )}
-                {copiedId === run.id ? 'Copied' : 'Copy'}
-              </button>
-
-              {run.prompt.trim() && (
-                <button
-                  type="button"
-                  onClick={() => reusePrompt(run.prompt, 'original prompt')}
-                  className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    borderColor: 'var(--accent-border)',
-                    color: 'var(--accent-sky)'
-                  }}
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reuse Prompt
-                </button>
-              )}
-
-              {primaryOutputAsset && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => attachInput(primaryOutputAsset)}
-                    className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: 'var(--accent-soft)',
-                      borderColor: 'var(--accent-border)',
-                      color: 'var(--accent-sky)'
-                    }}
-                  >
-                    <Plus className="w-3 h-3" />
-                    Use as Input
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void promoteOutputToReference(primaryOutputAsset.id)}
-                    className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    <Save className="w-3 h-3" />
-                    Save to References
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+        run={run}
+        inputAssets={inputAssets}
+        primaryOutputAsset={primaryOutputAsset}
+        isActiveStream={isActiveStream}
+        feedLayout={feedLayout}
+        copied={copiedId === run.id}
+        onCopy={handleCopy}
+        onAttachInput={attachInput}
+        onPromoteOutput={handlePromoteOutput}
+        onReusePrompt={reusePrompt}
+      />
     )
   }
 

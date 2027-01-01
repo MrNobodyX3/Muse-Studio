@@ -122,4 +122,26 @@ describe('model parameterCapabilities', () => {
       maxTokens: 131_072
     })
   })
+
+  it('clears unsupported quality parameter on muse-image-2.0', () => {
+    const image2 = getBuiltinModel('muse-image-2.0')
+    expect(image2?.parameterCapabilities?.image?.qualities).toEqual([])
+    const req: RunRequest = {
+      projectId: 'proj-1',
+      studioMode: 'image',
+      modelId: 'muse-image-2.0',
+      prompt: 'test',
+      inputAssetIds: [],
+      image: {
+        mode: 'generate',
+        size: '1024x1024',
+        aspectRatio: '1:1',
+        quality: 'high',
+        count: 1
+      }
+    }
+
+    const clamped = clampRunRequestParamsForModel(req, image2)
+    expect(clamped.image?.quality).toBeUndefined()
+  })
 })

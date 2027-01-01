@@ -238,6 +238,21 @@ export class UsageLedger {
   private resolveProjectRoot?: (projectId: string) => string | null
   private readonly now: () => Date
   private readonly listeners = new Set<(summary: UsageSummary) => void>()
+  private cachedGlobalData: { path: string; data: GlobalUsageData } | null = null
+
+  private async loadGlobalData(): Promise<GlobalUsageData> {
+    const globalPath = await this.getGlobalPath()
+    if (this.cachedGlobalData && this.cachedGlobalData.path === globalPath) {
+      return this.cachedGlobalData.data
+    }
+    const data = await readJsonFile<GlobalUsageData>(
+      globalPath,
+      createEmptyGlobalData(),
+      GlobalUsageDataSchema
+    )
+    this.cachedGlobalData = { path: globalPath, data }
+    return data
+  }
 
   constructor(options: UsageLedgerOptions = {}) {
     this.userDataPathOverride = options.userDataPath
@@ -378,6 +393,7 @@ export class UsageLedger {
       },
       GlobalUsageDataSchema
     )
+    this.cachedGlobalData = { path: globalPath, data: globalData }
 
     const summary = await this.buildSummaryFromGlobal(globalData, entry.projectId, projectRoot)
     this.emit(summary)
@@ -469,6 +485,7 @@ export class UsageLedger {
       },
       GlobalUsageDataSchema
     )
+    this.cachedGlobalData = { path: globalPath, data: globalData }
 
     const summary = await this.buildSummaryFromGlobal(
       globalData,
@@ -483,12 +500,7 @@ export class UsageLedger {
     activeProjectId: string | null = null,
     projectRootOverride?: string | null
   ): Promise<UsageSummary> {
-    const globalPath = await this.getGlobalPath()
-    const globalData = await readJsonFile<GlobalUsageData>(
-      globalPath,
-      createEmptyGlobalData(),
-      GlobalUsageDataSchema
-    )
+    const globalData = await this.loadGlobalData()
     return this.buildSummaryFromGlobal(globalData, activeProjectId, projectRootOverride)
   }
 
@@ -497,8 +509,11 @@ export class UsageLedger {
    * reaches or exceeds the configured local limit.
    */
   async assertWithinMonthlyBudget(): Promise<void> {
-    const summary = await this.getSummary(null, null)
-    const { limitExceeded, effectiveCostUsd, limitUsd, percentUsed } = summary.monthly
+    const globalData = await this.loadGlobalData()
+    const { limitExceeded, effectiveCostUsd, limitUsd, percentUsed } = buildMonthlyBudget(
+      globalData,
+      this.now()
+    )
     if (limitExceeded && limitUsd !== null) {
       throw new BudgetLimitExceededError(effectiveCostUsd, limitUsd, percentUsed ?? 100)
     }
@@ -529,23 +544,13 @@ export class UsageLedger {
         return [...entries].reverse().slice(0, limit)
       }
 
-      const globalPath = await this.getGlobalPath()
-      const globalData = await readJsonFile<GlobalUsageData>(
-        globalPath,
-        createEmptyGlobalData(),
-        GlobalUsageDataSchema
-      )
+      const globalData = await this.loadGlobalData()
       return globalData.entries
         .filter((item) => item.projectId === options.projectId)
         .slice(0, limit)
     }
 
-    const globalPath = await this.getGlobalPath()
-    const globalData = await readJsonFile<GlobalUsageData>(
-      globalPath,
-      createEmptyGlobalData(),
-      GlobalUsageDataSchema
-    )
+    const globalData = await this.loadGlobalData()
     return globalData.entries.slice(0, limit)
   }
 

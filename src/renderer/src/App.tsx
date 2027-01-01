@@ -1,21 +1,44 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { useAppStore } from './store/useAppStore'
 import { TopBar } from './components/layout/TopBar'
-import { ApiKeyModal } from './components/auth/ApiKeyModal'
-import { InternalPromptsModal } from './components/settings/InternalPromptsModal'
-import { UsageDrawer } from './components/usage/UsageDrawer'
 import { SidebarAssets } from './components/assets/SidebarAssets'
 import { Composer } from './components/workspace/Composer'
 import { FeedLayoutBar } from './components/common/FeedLayoutBar'
 import { InspectorPanel } from './components/inspector/InspectorPanel'
-import { ReasoningStudio } from './components/studios/ReasoningStudio'
-import { ImageStudio } from './components/studios/ImageStudio'
-import { VideoStudio } from './components/studios/VideoStudio'
-import { VoiceStudio } from './components/studios/VoiceStudio'
-import { SegmentStudio } from './components/studios/SegmentStudio'
-import { MixedStudio } from './components/studios/mixed/MixedStudio'
-import { MixedChatList } from './components/studios/mixed/MixedChatList'
+
+const ApiKeyModal = lazy(() =>
+  import('./components/auth/ApiKeyModal').then((m) => ({ default: m.ApiKeyModal }))
+)
+const InternalPromptsModal = lazy(() =>
+  import('./components/settings/InternalPromptsModal').then((m) => ({
+    default: m.InternalPromptsModal
+  }))
+)
+const UsageDrawer = lazy(() =>
+  import('./components/usage/UsageDrawer').then((m) => ({ default: m.UsageDrawer }))
+)
+const ReasoningStudio = lazy(() =>
+  import('./components/studios/ReasoningStudio').then((m) => ({ default: m.ReasoningStudio }))
+)
+const ImageStudio = lazy(() =>
+  import('./components/studios/ImageStudio').then((m) => ({ default: m.ImageStudio }))
+)
+const VideoStudio = lazy(() =>
+  import('./components/studios/VideoStudio').then((m) => ({ default: m.VideoStudio }))
+)
+const VoiceStudio = lazy(() =>
+  import('./components/studios/VoiceStudio').then((m) => ({ default: m.VoiceStudio }))
+)
+const SegmentStudio = lazy(() =>
+  import('./components/studios/SegmentStudio').then((m) => ({ default: m.SegmentStudio }))
+)
+const MixedStudio = lazy(() =>
+  import('./components/studios/mixed/MixedStudio').then((m) => ({ default: m.MixedStudio }))
+)
+const MixedChatList = lazy(() =>
+  import('./components/studios/mixed/MixedChatList').then((m) => ({ default: m.MixedChatList }))
+)
 
 function ActiveStudioView() {
   const activeStudio = useAppStore((s) => s.activeStudio)
@@ -216,7 +239,13 @@ export function App() {
                     Assets
                   </button>
                 </div>
-                {mixedSidebarTab === 'chats' ? <MixedChatList /> : <SidebarAssets />}
+                {mixedSidebarTab === 'chats' ? (
+                  <Suspense fallback={null}>
+                    <MixedChatList />
+                  </Suspense>
+                ) : (
+                  <SidebarAssets />
+                )}
               </>
             ) : (
               <SidebarAssets />
@@ -230,7 +259,18 @@ export function App() {
         >
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {activeStudio !== 'mixed' && <FeedLayoutBar />}
-            <ActiveStudioView />
+            <Suspense
+              fallback={
+                <div
+                  className="flex-1 flex items-center justify-center text-xs"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Loading...
+                </div>
+              }
+            >
+              <ActiveStudioView />
+            </Suspense>
           </div>
           {activeStudio !== 'mixed' && <Composer />}
         </main>
@@ -249,9 +289,11 @@ export function App() {
       </div>
 
       {/* Overlays */}
-      <ApiKeyModal />
-      <InternalPromptsModal />
-      <UsageDrawer />
+      <Suspense fallback={null}>
+        <ApiKeyModal />
+        <InternalPromptsModal />
+        <UsageDrawer />
+      </Suspense>
       <ToastContainer />
     </div>
   )

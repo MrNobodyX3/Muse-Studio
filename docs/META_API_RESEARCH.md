@@ -171,6 +171,25 @@ OpenAI-style JSON error envelope:
 }
 ```
 
+### 3.7 Verified Media, Video, ASR & SAM Request Schemas
+
+The following schemas are implemented and verified in Muse Studio:
+
+- **Image Generation / Edits (`POST /v1/images/generations`, `POST /v1/images/edits`):**
+  - Strictly accepts `size` (`WIDTHxHEIGHT` or `"auto"`) — rejects `aspect_ratio`.
+  - `muse-image-2.0` ignores/does not support `quality` (omit it for 2.0).
+  - Edits accept a JSON `images` array (`{ "image_url": "data:..." }` or `{ "file_id": "..." }`, up to 10 images for `muse-image-2.0`).
+- **Video Generation (`POST /v1/videos`, `GET /v1/videos`, `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content`):**
+  - Strictly requires `application/json` (not `multipart/form-data`).
+  - Fields: `model`, `prompt`, `duration` (`4`–`30` or `"auto"`), `ratio`, `resolution`.
+  - Continuation: `previous_video: { "video_id": "..." } | { "video_url": "data:..." }` continues from the prior clip's final frame.
+  - References: `reference_images` (≤ 20), `reference_videos` (≤ 5), `reference_audios` (≤ 5), addressed positionally in `prompt` as `@Image1`, `@Video1`, `@Audio1`, etc.
+  - `GET /v1/videos` supports `limit`, `order`, and `cursor` query parameters.
+- **Batch ASR (`POST /v1/asr/transcribe`):**
+  - `multipart/form-data` with a `request` JSON part (`model`, `audioEncoding`: `"WAV"` | `"OGG_OPUS"`, `mode`: `"DIARIZATION"` | `"PUSH_TO_TALK"`, optional `language`/`prompt`) and an `audio` file part (mono 16-bit PCM WAV at 16/24 kHz or Ogg Opus, ≤ 10 min / 32 MB).
+- **Segmentation (`sam-3.1` via `POST /v1/responses`):**
+  - Supports text noun phrases, boxes, and point prompts; files >10 MB are uploaded via `POST /v1/files`. Responses may return structured JSON or `<Nf>` frame tokens.
+
 Sources: [Meta Model API Reference](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHenAUnij8uSwZrYl1M1X7KxYR21T-k62Q56PSGkQSXPA9Eu6RLmEkh0T17RIuPD3DPqzrppddW3kar15FPou1lNAapb974COq6NuOcmsHruVvNjL7x2f61oi2W), [Auth Docs](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGltWU0w_pG4kGqjgPXq9hsnIBF3Jd-kS6GoGWlCPW5ZYFaSQ-hKyM-YiOfWPIsK_3zAUPh1qzJ496Sf7A9Af_v1SqjZ7IJu_hGoEHCpz5jvp2TirGET1kZ5fCy0g==), [Streaming Docs](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQErvTHmc8HgZoaSyq7gOF1tNSIRXGx0YsCQiFy5g_IIfi3dT8G2pWF0A_-nG94ozB27WJrZb78ddoZBolVbbjEQqBJ17ItaFaYGRxTGFeN98Ni03wgnCMc8GPECRneE8hEzCVrDF7UcZv-y6w==), [Messages API](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGFf18PFndlnFgq0kVNgJjrMifLPMfG1P9cJu6cLvtA2gyMpKelgwAOt8WwhKd_839GghvXV6JDVqy4man2SGId6AiJSdlXkImzfDEH9R4EoaySzFH3gvE6IHFD5pU5nuqz), [Reasoning Docs](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEiGAjgGDROHY9YnZo7iytO8WcGZEp8Zc6SWPbhCx7xbnSe9-p9okHrvFWEuq4bjV5fTu-I5ZMvQNmO9S-cTB175BRX0I4nc42sjI4iAv7y7rY1nIj9aMQ=), [ASR Realtime](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFEQqPd5aAQyVKMmIRU9RMx8_vG_gpqSu59KcuqgQISkFM4FeiWmsV0RyObODty-XOuUQCi7SSGzQmugxpad45ay4bcr--DSytQjDOtsfLDCosrr3793SqxaVT8Mu1ga1ZFTQufKLUxXl-WuQ==), [ASR Batch](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGJaIW8ByF0jSYLE6iJHe7e-PZEQSKWIk_VbuG1LWhdUhZ0quknIAXrlvGm4k_FzXsX5WoRT5Fi_e7r2os7WFsOHGh8Bj_0DeOi3dMgOstNi9fvC3gvNoaq9XOSSqiFSkVKmw0hNo03JMmI7YJm).
 
 ---
@@ -266,5 +285,5 @@ The following items could not be verified from public search results and should 
 1. **Exact Live Model List:** Whether older versions (`muse-spark-1.1`, `muse-spark-1.2`, `muse-ember-1.0`, `muse-image-1.0`) or newer point releases are currently active in `GET /v1/models`, and whether `muse-wonder-full` is accessible via API or strictly Muse Code subscriptions.
 2. **Exact `max_output_tokens`:** Not publicly verified for `muse-spark-1.3` and `muse-ember-1.1` (only `muse-wonder-1.0` at 131,072 and `muse-ember-1.0` up to 512K were cited).
 3. **Exact Rate-Limit Tier Tables:** Specific numeric RPM/TPM ceilings per spending/account tier are not published openly (only the 600 background submissions/min/team limit and HTTP 429 + `Retry-After` contract are documented).
-4. **Full JSON Schemas for Media & SAM Endpoints:** Exact request/response fields (e.g., aspect ratio enums, resolution options, webhook fields, base64 vs URL formats) for `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/videos`, `POST /v1/responses` (`sam-3.1`), and `wss://api.meta.ai/v1/voice/realtime` handshake payloads.
+4. **Webhook & Realtime Voice Details:** Exact webhook fields for async media jobs and full server-event schemas for `wss://api.meta.ai/v1/voice/realtime` remain partially unverified; core REST schemas for images, videos, batch ASR, and `sam-3.1` are documented in Section 3.7.
 5. **Exact Dark-Mode Hex Tokens on `dev.meta.ai`:** Live CSS custom properties (`--bg-*`, `--text-*`, border radii, spacing scale) of the current `dev.meta.ai` web app were not scraped directly; Section 5 uses published Meta / Astryx tokens as the closest verified baseline.

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MetaHttpClient } from '../src/main/api/httpClient'
-import { createVideoJob, editImages, generateImages, resolveImageSize } from '../src/main/api/mediaApi'
+import { createVideoJob, editImages, generateImages, listVideoJobs, resolveImageSize } from '../src/main/api/mediaApi'
 import type { AssetRef } from '../src/shared/types'
 
 describe('createVideoJob', () => {
@@ -279,5 +279,58 @@ describe('createVideoJob', () => {
     expect(resolveImageSize({ aspectRatio: '21:9' })).toBe('1344x576')
     expect(resolveImageSize({ aspectRatio: 'auto' })).toBe('auto')
     expect(resolveImageSize({ size: '1536x1024', aspectRatio: '1:1' })).toBe('1536x1024')
+  })
+
+  it('rejects more than 5 reference audios before calling fetch', async () => {
+    const fetchMock = vi.fn()
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    const audioInputs = Array.from({ length: 6 }, (_, i) => ({
+      asset: {
+        id: `aud-${i}`,
+        projectId: 'proj-1',
+        kind: 'reference' as const,
+        modality: 'audio' as const,
+        filename: `clip-${i}.wav`,
+        relativePath: `references/clip-${i}.wav`,
+        mimeType: 'audio/wav',
+        sizeBytes: 100,
+        sha256: `sha-${i}`,
+        createdAt: '2026-12-24T00:00:00.000Z',
+        url: `muse-asset://proj-1/aud-${i}`
+      },
+      absolutePath: `/nonexistent/clip-${i}.wav`
+    }))
+
+    await expect(
+      createVideoJob(client, {
+        modelId: 'muse-video-2.0',
+        prompt: 'Too many audio clips',
+        inputAssets: audioInputs
+      })
+    ).rejects.toThrow(/at most 5 reference audios/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('listVideoJobs sends GET /v1/videos with limit, order, and cursor query params', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: 'vid-1', status: 'completed' }], has_more: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    const client = new MetaHttpClient({
+      secretProvider: { withApiKey: (fn) => fn('test-key') },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+
+    const res = await listVideoJobs(client, { limit: 10, order: 'desc', cursor: 'cur-1' })
+    expect(res.data).toHaveLength(1)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/v1/videos?limit=10&order=desc&cursor=cur-1')
+    expect(init.method).toBe('GET')
   })
 })

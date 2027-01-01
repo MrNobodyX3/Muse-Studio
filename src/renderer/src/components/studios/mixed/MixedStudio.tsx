@@ -6,7 +6,6 @@ import {
   FileCode,
   FileCode2,
   FileText,
-  FileVideo,
   Loader2,
   Mic,
   MicOff,
@@ -24,6 +23,7 @@ import { useAppStore } from '../../../store/useAppStore'
 import { useAutoScrollToBottom } from '../../../hooks/useAutoScrollToBottom'
 import { useMixedRealtimeVoice } from '../../../hooks/useMixedRealtimeVoice'
 import { requestFocusInternalPrompt } from '../../settings/InternalPromptsModal'
+import { VideoThumbnail } from '../../common/VideoThumbnail'
 import { MixedMessageBubble } from './MixedMessageBubble'
 import { RealtimeVoiceWarningModal } from './RealtimeVoiceWarningModal'
 
@@ -52,9 +52,18 @@ function ChipIcon({ asset }: { asset: AssetRef }) {
       />
     )
   }
+  if (asset.modality === 'video') {
+    return (
+      <VideoThumbnail
+        src={asset.url}
+        cacheKey={asset.sha256 || asset.url}
+        alt={asset.filename}
+        className="w-5 h-5 rounded object-cover shrink-0"
+        iconClassName="w-3.5 h-3.5 shrink-0"
+      />
+    )
+  }
   switch (asset.modality) {
-    case 'video':
-      return <FileVideo className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-streaming)' }} />
     case 'audio':
       return <FileAudio className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-warning)' }} />
     case 'pdf':
@@ -464,6 +473,14 @@ export function MixedStudio() {
                               src={asset.url}
                               alt=""
                               className="w-5 h-5 rounded object-cover shrink-0"
+                            />
+                          ) : asset.modality === 'video' ? (
+                            <VideoThumbnail
+                              src={asset.url}
+                              cacheKey={asset.sha256 || asset.url}
+                              alt=""
+                              className="w-5 h-5 rounded object-cover shrink-0"
+                              iconClassName="w-4 h-4 shrink-0"
                             />
                           ) : (
                             <Paperclip className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />

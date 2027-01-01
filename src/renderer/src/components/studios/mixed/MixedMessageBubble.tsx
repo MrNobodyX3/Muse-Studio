@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -13,6 +13,7 @@ import {
 import type { AssetRef, MixedChatMessage } from '@shared/types'
 import { useAppStore } from '../../../store/useAppStore'
 import { MixedMediaCard } from './MixedMediaCard'
+import { VideoThumbnail } from '../../common/VideoThumbnail'
 import { MixedQuestionCard } from './MixedQuestionCard'
 
 interface MixedMessageBubbleProps {
@@ -66,7 +67,7 @@ function ReasoningDrawer({ text, isStreaming }: { text: string; isStreaming: boo
   )
 }
 
-export function MixedMessageBubble({ message, isStreaming }: MixedMessageBubbleProps) {
+export const MixedMessageBubble = memo(function MixedMessageBubble({ message, isStreaming }: MixedMessageBubbleProps) {
   const assets = useAppStore((s) => s.assets)
   const answerMixedQuestions = useAppStore((s) => s.answerMixedQuestions)
   const pushToast = useAppStore((s) => s.pushToast)
@@ -118,6 +119,14 @@ export function MixedMessageBubble({ message, isStreaming }: MixedMessageBubbleP
                 >
                   {asset.modality === 'image' && (
                     <img src={asset.url} alt="" className="w-3.5 h-3.5 rounded object-cover" />
+                  )}
+                  {asset.modality === 'video' && (
+                    <VideoThumbnail
+                      src={asset.url}
+                      cacheKey={asset.sha256 || asset.url}
+                      className="w-3.5 h-3.5 rounded object-cover shrink-0"
+                      iconClassName="w-3 h-3 shrink-0"
+                    />
                   )}
                   {asset.filename}
                 </span>
@@ -253,4 +262,4 @@ export function MixedMessageBubble({ message, isStreaming }: MixedMessageBubbleP
       )}
     </div>
   )
-}
+})

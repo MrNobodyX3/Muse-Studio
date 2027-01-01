@@ -312,7 +312,7 @@ export const BUILTIN_MODEL_CATALOG: ModelInfo[] = [
         modes: ['generate', 'edit'],
         sizes: ['1024x1024', '1024x1536', '1536x1024', '1280x720', '720x1280'],
         aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9', '3:2', '2:3'],
-        qualities: ['auto', 'standard', 'high'],
+        qualities: [],
         outputFormats: ['webp', 'png', 'jpeg'],
         responseFormats: ['b64_json'],
         reasoningStrengths: ['low', 'high'],
@@ -645,7 +645,10 @@ export function clampRunRequestParamsForModel(
     if (img.mode) img.mode = pickSupported(img.mode, iCaps.modes)
     if (img.size) img.size = pickSupported(img.size, iCaps.sizes)
     if (img.aspectRatio) img.aspectRatio = pickSupported(img.aspectRatio, iCaps.aspectRatios)
-    if (img.quality) img.quality = pickSupported(img.quality, iCaps.qualities)
+    if (img.quality) {
+      img.quality =
+        iCaps.qualities.length > 0 ? pickSupported(img.quality, iCaps.qualities) : undefined
+    }
     if (img.count !== undefined) {
       img.count = clampNumber(img.count, iCaps.minCount, iCaps.maxCount)
     }

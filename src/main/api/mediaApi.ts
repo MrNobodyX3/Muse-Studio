@@ -73,6 +73,26 @@ interface ImagesApiResponse {
 const MAX_EDIT_IMAGES = 10
 const MAX_VIDEO_IMAGE_REFS = 20
 const MAX_VIDEO_VIDEO_REFS = 5
+const MAX_VIDEO_AUDIO_REFS = 5
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const idx = nextIndex++
+      if (idx >= items.length) return
+      results[idx] = await fn(items[idx], idx)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
 
 const ASPECT_RATIO_TO_SIZE: Record<string, string> = {
   '1:1': '1024x1024',
@@ -226,17 +246,15 @@ export async function editImages(
     return generateImages(client, options)
   }
 
-  const images: Array<{ image_url?: string; file_id?: string }> = []
-  for (const item of inputImages) {
+  const images = await mapWithConcurrency(inputImages, 6, async (item) => {
     const metaFileId = (item.asset.metadata as Record<string, unknown> | undefined)?.fileId
     if (typeof metaFileId === 'string' && metaFileId.trim()) {
-      images.push({ file_id: metaFileId.trim() })
-      continue
+      return { file_id: metaFileId.trim() }
     }
     const buffer = await readFile(item.absolutePath)
     const mimeType = item.asset.mimeType || 'image/png'
-    images.push({ image_url: `data:${mimeType};base64,${buffer.toString('base64')}` })
-  }
+    return { image_url: `data:${mimeType};base64,${buffer.toString('base64')}` }
+  })
 
   const body: Record<string, unknown> = {
     model: options.modelId,
@@ -327,49 +345,94 @@ export async function createVideoJob(
     const audioRefs: Array<{ audio_url: string }> = []
     let previousVideo: { video_id: string } | { video_url: string } | undefined
 
-    for (const item of inputAssets) {
-      if (item.asset.modality === 'video') {
-        if (params.mode === 'extend' && !previousVideo && item.asset.id === extendTargetId) {
-          const meta = item.asset.metadata as Record<string, unknown> | undefined
-          const remoteVideoId =
-            typeof meta?.remoteVideoId === 'string' && meta.remoteVideoId.trim()
-              ? meta.remoteVideoId.trim()
-              : typeof meta?.videoId === 'string' && meta.videoId.trim()
-                ? meta.videoId.trim()
-                : null
-          if (remoteVideoId) {
-            previousVideo = { video_id: remoteVideoId }
-          } else {
-            const buffer = await readFile(item.absolutePath)
-            const mimeType = item.asset.mimeType || 'video/mp4'
-            previousVideo = { video_url: `data:${mimeType};base64,${buffer.toString('base64')}` }
-          }
-          continue
+    type EncodedVideoInput =
+      | { kind: 'previous_video'; payload: { video_id: string } | { video_url: string } }
+      | { kind: 'video'; payload: { video_url: string } }
+      | { kind: 'audio'; payload: { audio_url: string } }
+      | { kind: 'image'; payload: { image_url: string } }
+
+    const firstExtendVideoId =
+      params.mode === 'extend'
+        ? inputAssets.find((item) => item.asset.modality === 'video' && item.asset.id === extendTargetId)
+            ?.asset.id
+        : undefined
+    let assignedExtend = false
+
+    const planned = inputAssets.map((item) => {
+      const isExtendSource =
+        !assignedExtend &&
+        item.asset.modality === 'video' &&
+        firstExtendVideoId !== undefined &&
+        item.asset.id === firstExtendVideoId
+      if (isExtendSource) assignedExtend = true
+      return { item, isExtendSource }
+    })
+
+    let plannedImageCount = 0
+    let plannedVideoCount = 0
+    let plannedAudioCount = 0
+    for (const { item, isExtendSource } of planned) {
+      if (isExtendSource) continue
+      if (item.asset.modality === 'video') plannedVideoCount += 1
+      else if (item.asset.modality === 'audio') plannedAudioCount += 1
+      else plannedImageCount += 1
+    }
+
+    if (plannedImageCount > MAX_VIDEO_IMAGE_REFS) {
+      throw new MetaApiError(
+        'VALIDATION_ERROR',
+        `Video generation supports at most ${MAX_VIDEO_IMAGE_REFS} reference images (received ${plannedImageCount}).`
+      )
+    }
+    if (plannedVideoCount > MAX_VIDEO_VIDEO_REFS) {
+      throw new MetaApiError(
+        'VALIDATION_ERROR',
+        `Video generation supports at most ${MAX_VIDEO_VIDEO_REFS} reference videos (received ${plannedVideoCount}).`
+      )
+    }
+    if (plannedAudioCount > MAX_VIDEO_AUDIO_REFS) {
+      throw new MetaApiError(
+        'VALIDATION_ERROR',
+        `Video generation supports at most ${MAX_VIDEO_AUDIO_REFS} reference audios (received ${plannedAudioCount}).`
+      )
+    }
+
+    const encoded = await mapWithConcurrency(planned, 4, async ({ item, isExtendSource }): Promise<EncodedVideoInput> => {
+      if (isExtendSource) {
+        const meta = item.asset.metadata as Record<string, unknown> | undefined
+        const remoteVideoId =
+          typeof meta?.remoteVideoId === 'string' && meta.remoteVideoId.trim()
+            ? meta.remoteVideoId.trim()
+            : typeof meta?.videoId === 'string' && meta.videoId.trim()
+              ? meta.videoId.trim()
+              : null
+        if (remoteVideoId) {
+          return { kind: 'previous_video', payload: { video_id: remoteVideoId } }
+        }
+        const buffer = await readFile(item.absolutePath)
+        const mimeType = item.asset.mimeType || 'video/mp4'
+        return {
+          kind: 'previous_video',
+          payload: { video_url: `data:${mimeType};base64,${buffer.toString('base64')}` }
         }
       }
       const buffer = await readFile(item.absolutePath)
       const mimeType = item.asset.mimeType || 'application/octet-stream'
       const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
       if (item.asset.modality === 'video') {
-        videoRefs.push({ video_url: dataUrl })
-      } else if (item.asset.modality === 'audio') {
-        audioRefs.push({ audio_url: dataUrl })
-      } else {
-        imageRefs.push({ image_url: dataUrl })
+        return { kind: 'video', payload: { video_url: dataUrl } }
       }
-    }
+      if (item.asset.modality === 'audio') {
+        return { kind: 'audio', payload: { audio_url: dataUrl } }
+      }
+      return { kind: 'image', payload: { image_url: dataUrl } }
+    })
 
-    if (imageRefs.length > MAX_VIDEO_IMAGE_REFS) {
-      throw new MetaApiError(
-        'VALIDATION_ERROR',
-        `Video generation supports at most ${MAX_VIDEO_IMAGE_REFS} reference images (received ${imageRefs.length}).`
-      )
-    }
-    if (videoRefs.length > MAX_VIDEO_VIDEO_REFS) {
-      throw new MetaApiError(
-        'VALIDATION_ERROR',
-        `Video generation supports at most ${MAX_VIDEO_VIDEO_REFS} reference videos (received ${videoRefs.length}).`
-      )
+    for (const entry of encoded) {
+      if (entry.kind === 'previous_video') previousVideo = entry.payload
+      else if (entry.kind === 'video') videoRefs.push(entry.payload)
+      else if (entry.kind === 'audio') audioRefs.push(entry.payload)
+      else imageRefs.push(entry.payload)
     }
 
     if (previousVideo) {
@@ -392,6 +455,38 @@ export async function createVideoJob(
     signal: options.signal,
     timeoutMs: inputAssets.length > 0 ? 120_000 : 60_000,
     onRetry: options.onRetry
+  })
+}
+
+export interface VideoJobListResponse {
+  data?: VideoJobResponse[]
+  has_more?: boolean
+  next_cursor?: string
+  [key: string]: unknown
+}
+
+export interface ListVideoJobsOptions {
+  limit?: number
+  order?: 'asc' | 'desc'
+  cursor?: string
+}
+
+export async function listVideoJobs(
+  client: MetaHttpClient,
+  options?: ListVideoJobsOptions,
+  signal?: AbortSignal,
+  onRetry?: (info: RetryInfo) => void
+): Promise<VideoJobListResponse> {
+  const params = new URLSearchParams()
+  if (options?.limit !== undefined) params.set('limit', String(options.limit))
+  if (options?.order) params.set('order', options.order)
+  if (options?.cursor) params.set('cursor', options.cursor)
+  const qs = params.toString()
+  return client.requestJson<VideoJobListResponse>(qs ? `/videos?${qs}` : '/videos', {
+    method: 'GET',
+    signal,
+    timeoutMs: 30_000,
+    onRetry
   })
 }
 

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto'
-import { existsSync } from 'fs'
+import { createReadStream, existsSync } from 'fs'
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'fs/promises'
 import path from 'path'
 import type { BrowserWindow } from 'electron'
@@ -91,6 +91,16 @@ function sha256Hex(buffer: Buffer | Uint8Array): string {
   return createHash('sha256').update(buffer).digest('hex')
 }
 
+function sha256File(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(filePath)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('end', () => resolve(hash.digest('hex')))
+    stream.on('error', reject)
+  })
+}
+
 function makeShortId(): string {
   return randomUUID().replace(/-/g, '').slice(0, 8)
 }
@@ -135,9 +145,37 @@ export interface SaveOutputTextInput {
 export class AssetManager {
   private readonly projectManager: ProjectManager
   private readonly listeners = new Set<(event: AssetsUpdatedEvent) => void>()
+  private readonly assetCache = new Map<
+    string,
+    { indexPath: string; sorted: AssetRef[]; byId: Map<string, AssetRef> }
+  >()
 
   constructor(projectManager: ProjectManager) {
     this.projectManager = projectManager
+  }
+
+  private setProjectCache(projectId: string, indexPath: string, assets: AssetRef[]): AssetRef[] {
+    const sorted = assets.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const byId = new Map<string, AssetRef>()
+    for (const item of sorted) {
+      byId.set(item.id, item)
+    }
+    this.assetCache.set(projectId, { indexPath, sorted, byId })
+    return sorted
+  }
+
+  private async ensureProjectCache(
+    projectId: string
+  ): Promise<{ indexPath: string; sorted: AssetRef[]; byId: Map<string, AssetRef> }> {
+    const projectRoot = this.requireProjectRoot(projectId)
+    const indexPath = this.getAssetsIndexPath(projectRoot)
+    const cached = this.assetCache.get(projectId)
+    if (cached && cached.indexPath === indexPath) {
+      return cached
+    }
+    const assets = await readJsonFile<AssetRef[]>(indexPath, [], AssetsArraySchema)
+    this.setProjectCache(projectId, indexPath, assets)
+    return this.assetCache.get(projectId)!
   }
 
   onUpdated(listener: (event: AssetsUpdatedEvent) => void): () => void {
@@ -170,20 +208,13 @@ export class AssetManager {
   }
 
   async listAssets(projectId: string): Promise<AssetRef[]> {
-    const projectRoot = this.requireProjectRoot(projectId)
-    const assets = await readJsonFile<AssetRef[]>(
-      this.getAssetsIndexPath(projectRoot),
-      [],
-      AssetsArraySchema
-    )
-    return assets
-      .slice()
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const entry = await this.ensureProjectCache(projectId)
+    return entry.sorted.slice()
   }
 
   async getAsset(projectId: string, assetId: string): Promise<AssetRef | null> {
-    const assets = await this.listAssets(projectId)
-    return assets.find((a) => a.id === assetId) ?? null
+    const entry = await this.ensureProjectCache(projectId)
+    return entry.byId.get(assetId) ?? null
   }
 
   async resolveAssetAbsolutePath(
@@ -224,6 +255,7 @@ export class AssetManager {
   async importPaths(projectId: string, sourcePaths: string[]): Promise<AssetRef[]> {
     const projectRoot = this.requireProjectRoot(projectId)
     const indexPath = this.getAssetsIndexPath(projectRoot)
+    const currentAssets = (await this.ensureProjectCache(projectId)).sorted.slice()
     const imported: AssetRef[] = []
 
     for (const sourcePath of sourcePaths) {
@@ -236,11 +268,9 @@ export class AssetManager {
       }
       if (!fileStat.isFile()) continue
 
-      const bytes = await readFile(resolvedSrc)
-      const hash = sha256Hex(bytes)
+      const hash = await sha256File(resolvedSrc)
 
       // Check existing references for sha256 deduplication
-      const currentAssets = await readJsonFile<AssetRef[]>(indexPath, [], AssetsArraySchema)
       const duplicate = currentAssets.find((item) => {
         if (item.kind !== 'reference' || item.sha256 !== hash) return false
         try {
@@ -280,19 +310,21 @@ export class AssetManager {
         originalName: path.basename(resolvedSrc),
         relativePath,
         mimeType,
-        sizeBytes: bytes.byteLength,
+        sizeBytes: fileStat.size,
         sha256: hash,
         createdAt: new Date().toISOString(),
         url: buildAssetUrl(projectId, id),
         ...(probedDurationSec !== undefined ? { metadata: { durationSec: probedDurationSec } } : {})
       }
 
-      await updateJsonAtomic<AssetRef[]>(
+      const updated = await updateJsonAtomic<AssetRef[]>(
         indexPath,
         [],
         (list) => [...list, asset],
         AssetsArraySchema
       )
+      this.setProjectCache(projectId, indexPath, updated)
+      currentAssets.push(asset)
       imported.push(asset)
     }
 
@@ -349,11 +381,12 @@ export class AssetManager {
       (list) => [...list, asset],
       AssetsArraySchema
     )
+    const sorted = this.setProjectCache(projectId, indexPath, updated)
 
     this.emit({
       projectId,
       reason: 'import',
-      assets: updated.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      assets: sorted,
       changedAssetId: asset.id
     })
 
@@ -413,11 +446,12 @@ export class AssetManager {
       (list) => [...list, asset],
       AssetsArraySchema
     )
+    const sorted = this.setProjectCache(input.projectId, indexPath, updated)
 
     this.emit({
       projectId: input.projectId,
       reason: 'output',
-      assets: updated.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      assets: sorted,
       subfolders: await this.listSubfolders(input.projectId),
       changedAssetId: asset.id
     })
@@ -498,11 +532,12 @@ export class AssetManager {
       (list) => [...list, promoted],
       AssetsArraySchema
     )
+    const sorted = this.setProjectCache(projectId, indexPath, updated)
 
     this.emit({
       projectId,
       reason: 'promote',
-      assets: updated.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      assets: sorted,
       changedAssetId: promoted.id
     })
 
@@ -634,11 +669,12 @@ export class AssetManager {
         }),
       AssetsArraySchema
     )
+    const sorted = this.setProjectCache(projectId, indexPath, updated)
 
     this.emit({
       projectId,
       reason: 'refresh',
-      assets: updated.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      assets: sorted,
       changedAssetId: assetId
     })
     return renamed
@@ -659,11 +695,12 @@ export class AssetManager {
       (list) => list.filter((item) => item.id !== assetId),
       AssetsArraySchema
     )
+    const sorted = this.setProjectCache(projectId, indexPath, updated)
 
     this.emit({
       projectId,
       reason: 'delete',
-      assets: updated.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      assets: sorted,
       changedAssetId: assetId
     })
 

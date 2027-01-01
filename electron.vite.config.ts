@@ -32,6 +32,7 @@ export default defineConfig({
       rollupOptions: {
         output: {
           manualChunks: {
+            vendor: ['react', 'react-dom', 'zustand'],
             markdown: ['react-markdown', 'remark-gfm'],
             icons: ['lucide-react']
           }
